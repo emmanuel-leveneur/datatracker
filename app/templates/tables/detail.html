@@ -1938,9 +1938,13 @@ document.addEventListener('click', function(e) {
     document.getElementById('map-panel-backdrop').classList.add('open');
   }
 
+  // Ce script est aussi chargé pour le calendrier seul (table avec dates mais sans
+  // latitude/longitude) : le panneau de la carte n'existe alors pas dans la page.
   window.closeMapPanel = function() {
-    document.getElementById('map-panel').classList.remove('open');
-    document.getElementById('map-panel-backdrop').classList.remove('open');
+    var panel = document.getElementById('map-panel');
+    var backdrop = document.getElementById('map-panel-backdrop');
+    if (panel) panel.classList.remove('open');
+    if (backdrop) backdrop.classList.remove('open');
   };
 
   window.editMapRow = function(rowId) {
