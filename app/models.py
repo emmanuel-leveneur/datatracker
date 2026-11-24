@@ -212,6 +212,19 @@ class TableFavorite(Base):
     table_id: Mapped[int] = mapped_column(ForeignKey("data_tables.id"), nullable=False)
 
 
+class UserTablePref(Base):
+    """Préférences d'affichage d'un utilisateur sur une table (une ligne par couple).
+    tiles_col_id : colonne dont les valeurs sont affichées en vignettes de filtre rapide.
+    Pas de FK sur la colonne : une colonne supprimée ou masquée est simplement ignorée."""
+    __tablename__ = "user_table_prefs"
+    __table_args__ = (UniqueConstraint("user_id", "table_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    table_id: Mapped[int] = mapped_column(ForeignKey("data_tables.id"), nullable=False)
+    tiles_col_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+
+
 class CalendarBlock(Base):
     """Bloc d'affichage personnel de la vue Calendrier : une série d'événements
     (colonne date de début, date de fin facultative, libellé, couleur) propre à un

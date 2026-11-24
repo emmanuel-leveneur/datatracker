@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session, subqueryload, aliased
 from app.activity import log_action
+from app.row_filters import filter_rows_query, get_tiles_column
 from app.alerts import evaluate_alerts_for_row, get_alert_row_data
 from app.database import get_db
 from app.import_utils import (
@@ -109,6 +110,7 @@ def _rows_template_ctx(
     page_size: int = DEFAULT_PAGE_SIZE,
     sort_col: int | None = None,
     sort_dir: str = "asc",
+    tile: str = "",
 ) -> dict:
     """Construit le contexte commun pour le rendu de partials/table_rows.html.
 
@@ -116,6 +118,7 @@ def _rows_template_ctx(
     col_filters  : dict {str(col_id): valeur} pour filtres par colonne
     sort_col     : id de la colonne triée (None = tri par défaut, création desc)
     sort_dir     : "asc" ou "desc"
+    tile         : valeur exacte de la vignette sélectionnée (TILE_EMPTY = « (vide) »)
     """
     col_filters = col_filters or {}
     page_size = page_size if page_size in ALLOWED_PAGE_SIZES else DEFAULT_PAGE_SIZE
@@ -125,32 +128,9 @@ def _rows_template_ctx(
     sort_col_obj = next((c for c in visible if c.id == sort_col), None)
     sort_dir = "desc" if sort_dir == "desc" else "asc"
 
-    # Construction du filtre progressif via sous-requêtes
-    base = db.query(TableRow).filter(
-        TableRow.table_id == table.id, TableRow.deleted_at == None
-    )
-
-    if q:
-        matching_subq = db.query(CellValue.row_id).filter(
-            CellValue.value.ilike(f"%{q}%"),
-            CellValue.column_id.in_(visible_ids),
-        ).distinct().subquery()
-        base = base.filter(TableRow.id.in_(matching_subq))
-
-    for col_id_str, filter_val in col_filters.items():
-        if not filter_val or not filter_val.strip():
-            continue
-        try:
-            col_id = int(col_id_str)
-        except ValueError:
-            continue
-        if col_id not in visible_ids:
-            continue
-        col_subq = db.query(CellValue.row_id).filter(
-            CellValue.column_id == col_id,
-            CellValue.value.ilike(f"%{filter_val}%"),
-        ).distinct().subquery()
-        base = base.filter(TableRow.id.in_(col_subq))
+    # Filtres : recherche globale, filtres par colonne, vignette sélectionnée
+    tiles_col = get_tiles_column(db, table, user, visible)
+    base = filter_rows_query(db, table, visible_ids, q, col_filters, tiles_col, tile)
 
     total_count: int = base.count()
     total_pages = max(1, (total_count + page_size - 1) // page_size)
@@ -394,6 +374,7 @@ def get_rows(
     page_size: int = Query(DEFAULT_PAGE_SIZE),
     sort_col: str = Query(""),
     sort_dir: str = Query("asc"),
+    tile: str = Query(""),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -407,7 +388,7 @@ def get_rows(
     sort_col_id = int(sort_col) if sort_col.strip().isdigit() else None
     return templates.TemplateResponse(
         request, "partials/table_rows_response.html",
-        _rows_template_ctx(db, table, user, page, q, col_filters, page_size, sort_col_id, sort_dir),
+        _rows_template_ctx(db, table, user, page, q, col_filters, page_size, sort_col_id, sort_dir, tile),
     )
 
 
@@ -516,7 +497,8 @@ async def create_row(
         page_size = int(form.get("page_size", DEFAULT_PAGE_SIZE))
         return templates.TemplateResponse(
             request, "partials/table_rows_response.html",
-            _rows_template_ctx(db, table, user, page=1, q=q, col_filters=col_filters, page_size=page_size),
+            _rows_template_ctx(db, table, user, page=1, q=q, col_filters=col_filters, page_size=page_size,
+                              tile=str(form.get("tile", ""))),
         )
     return RedirectResponse(url=f"/tables/{table_id}", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -653,7 +635,8 @@ async def bulk_update_rows(
         page = int(form.get("page", 1))
         resp = templates.TemplateResponse(
             request, "partials/table_rows_response.html",
-            _rows_template_ctx(db, table, user, page=page, q=q, col_filters=col_filters, page_size=page_size),
+            _rows_template_ctx(db, table, user, page=page, q=q, col_filters=col_filters, page_size=page_size,
+                              tile=str(form.get("tile", ""))),
         )
         resp.headers["HX-Trigger"] = "closeBulkEditModal"
         return resp
@@ -683,7 +666,8 @@ async def bulk_delete_rows(
         page = int(form.get("page", 1))
         resp = templates.TemplateResponse(
             request, "partials/table_rows_response.html",
-            _rows_template_ctx(db, table, user, page=page, q=q, col_filters=col_filters, page_size=page_size),
+            _rows_template_ctx(db, table, user, page=page, q=q, col_filters=col_filters, page_size=page_size,
+                              tile=str(form.get("tile", ""))),
         )
         if error:
             resp.headers["HX-Trigger"] = json.dumps({"bulkDeleteError": error})
@@ -858,7 +842,8 @@ async def update_row(
         page = int(form.get("page", 1))
         resp = templates.TemplateResponse(
             request, "partials/table_rows_response.html",
-            _rows_template_ctx(db, table, user, page=page, q=q, col_filters=col_filters, page_size=page_size),
+            _rows_template_ctx(db, table, user, page=page, q=q, col_filters=col_filters, page_size=page_size,
+                              tile=str(form.get("tile", ""))),
         )
         resp.headers["HX-Trigger"] = "closeEditRowModal"
         return resp
@@ -896,7 +881,8 @@ async def trash_row(
         page_size = int(form.get("page_size", DEFAULT_PAGE_SIZE))
         return templates.TemplateResponse(
             request, "partials/table_rows_response.html",
-            _rows_template_ctx(db, table, user, page=page, q=q, col_filters=col_filters, page_size=page_size),
+            _rows_template_ctx(db, table, user, page=page, q=q, col_filters=col_filters, page_size=page_size,
+                              tile=str(form.get("tile", ""))),
         )
     return RedirectResponse(url=f"/tables/{table_id}", status_code=status.HTTP_303_SEE_OTHER)
 

@@ -9,9 +9,10 @@ from app.activity import log_action
 from app.database import get_db
 from app.dependencies import can_access_table, get_current_user, get_table_or_404, is_table_owner
 from app.import_utils import infer_column_type, normalize_value, MAX_ROWS
+from app.row_filters import TILE_EMPTY, EMPTY_VALUES, filter_rows_query, get_tiles_column
 from app.models import (
     ActivityLog, Alert, AlertNotification, CalendarBlock, CellValue, ColumnType, DataTable, SyncAuthType,
-    TableColumn, TableFavorite, TableOwner, TablePermission, TableRow, TableSync, User,
+    TableColumn, TableFavorite, TableOwner, TablePermission, TableRow, TableSync, User, UserTablePref,
 )
 
 router = APIRouter(prefix="/tables", tags=["tables"])
@@ -360,6 +361,7 @@ def table_detail(
     request: Request,
     page: int = Query(1, ge=1),
     q: str = Query(""),
+    tile: str = Query(""),
     page_size: int = Query(PAGE_SIZE),
     sort_col: str = Query(""),
     sort_dir: str = Query("asc"),
@@ -380,31 +382,8 @@ def table_detail(
     # Filtres par colonne depuis les query params (?col_123=val)
     col_filters = {k[7:]: v for k, v in request.query_params.items() if k.startswith("filter_") and v}
 
-    base = db.query(TableRow).filter(
-        TableRow.table_id == table.id, TableRow.deleted_at == None
-    )
-    if q:
-        from app.models import CellValue as CV
-        matching_subq = db.query(CV.row_id).filter(
-            CV.value.ilike(f"%{q}%"),
-            CV.column_id.in_(visible_col_ids),
-        ).distinct().subquery()
-        base = base.filter(TableRow.id.in_(matching_subq))
-    for col_id_str, filter_val in col_filters.items():
-        if not filter_val.strip():
-            continue
-        try:
-            col_id = int(col_id_str)
-        except ValueError:
-            continue
-        if col_id not in visible_col_ids:
-            continue
-        from app.models import CellValue as CV
-        col_subq = db.query(CV.row_id).filter(
-            CV.column_id == col_id,
-            CV.value.ilike(f"%{filter_val}%"),
-        ).distinct().subquery()
-        base = base.filter(TableRow.id.in_(col_subq))
+    tiles_col = get_tiles_column(db, table, user, visible_cols)
+    base = filter_rows_query(db, table, visible_col_ids, q, col_filters, tiles_col, tile)
 
     page_size = page_size if page_size in ALLOWED_PAGE_SIZES else PAGE_SIZE
     total_count: int = base.count()
@@ -485,6 +464,8 @@ def table_detail(
             "allowed_page_sizes": ALLOWED_PAGE_SIZES,
             "q": q,
             "col_filters": col_filters,
+            "tiles_col": tiles_col,
+            "tile": tile if tiles_col else "",
             "sort_col": sort_col_obj.id if sort_col_obj else None,
             "sort_dir": sort_dir,
             "comment_counts": comment_counts,
@@ -501,6 +482,7 @@ def table_detail(
 def table_geojson(
     request: Request,
     q: str = Query(""),
+    tile: str = Query(""),
     table: DataTable = Depends(get_table_or_404),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -521,30 +503,8 @@ def table_geojson(
 
     col_filters = {k[7:]: v for k, v in request.query_params.items() if k.startswith("filter_") and v}
 
-    base = db.query(TableRow).filter(
-        TableRow.table_id == table.id,
-        TableRow.deleted_at == None,
-    )
-    if q:
-        matching_subq = db.query(CellValue.row_id).filter(
-            CellValue.value.ilike(f"%{q}%"),
-            CellValue.column_id.in_(visible_col_ids),
-        ).distinct().subquery()
-        base = base.filter(TableRow.id.in_(matching_subq))
-    for col_id_str, filter_val in col_filters.items():
-        if not filter_val.strip():
-            continue
-        try:
-            col_id = int(col_id_str)
-        except ValueError:
-            continue
-        if col_id not in visible_col_ids:
-            continue
-        col_subq = db.query(CellValue.row_id).filter(
-            CellValue.column_id == col_id,
-            CellValue.value.ilike(f"%{filter_val}%"),
-        ).distinct().subquery()
-        base = base.filter(TableRow.id.in_(col_subq))
+    tiles_col = get_tiles_column(db, table, user, visible_cols)
+    base = filter_rows_query(db, table, visible_col_ids, q, col_filters, tiles_col, tile)
 
     rows = base.options(subqueryload(TableRow.cell_values)).all()
 
@@ -612,6 +572,7 @@ def _event_end(start: str, end_raw: str | None) -> str | None:
 def table_events(
     request: Request,
     q: str = Query(""),
+    tile: str = Query(""),
     date_col: int = Query(...),
     end_col: str = Query(""),
     label_col: str = Query(""),
@@ -635,30 +596,8 @@ def table_events(
     other_cols = [c for c in visible_cols if c.id != date_col]
     col_filters = {k[7:]: v for k, v in request.query_params.items() if k.startswith("filter_") and v}
 
-    base = db.query(TableRow).filter(
-        TableRow.table_id == table.id,
-        TableRow.deleted_at == None,
-    )
-    if q:
-        matching_subq = db.query(CellValue.row_id).filter(
-            CellValue.value.ilike(f"%{q}%"),
-            CellValue.column_id.in_(visible_col_ids),
-        ).distinct().subquery()
-        base = base.filter(TableRow.id.in_(matching_subq))
-    for col_id_str, filter_val in col_filters.items():
-        if not filter_val.strip():
-            continue
-        try:
-            col_id = int(col_id_str)
-        except ValueError:
-            continue
-        if col_id not in visible_col_ids:
-            continue
-        col_subq = db.query(CellValue.row_id).filter(
-            CellValue.column_id == col_id,
-            CellValue.value.ilike(f"%{filter_val}%"),
-        ).distinct().subquery()
-        base = base.filter(TableRow.id.in_(col_subq))
+    tiles_col = get_tiles_column(db, table, user, visible_cols)
+    base = filter_rows_query(db, table, visible_col_ids, q, col_filters, tiles_col, tile)
 
     rows = base.options(subqueryload(TableRow.cell_values)).all()
 
@@ -875,6 +814,148 @@ def delete_calendar_block(
     db.delete(block)
     db.commit()
     return {"ok": True}
+
+
+# ── Vignettes : filtre rapide par valeur exacte d'une colonne ───────────────
+
+TILES_MAX = 50
+_BOOL_LABELS = {"true": "Oui", "1": "Oui", "True": "Oui", "false": "Non", "0": "Non", "False": "Non"}
+
+
+class TilesColumnIn(BaseModel):
+    col_id: int | None = None
+
+
+def _tiles_access(table: DataTable, user: User, db: Session):
+    if table.deleted_at is not None:
+        raise HTTPException(status_code=404)
+    if not can_access_table(table, user, db):
+        raise HTTPException(status_code=403)
+    from app.dependencies import get_visible_columns
+    return get_visible_columns(table, user, db)
+
+
+@router.get("/{table_id}/tiles")
+def table_tiles(
+    request: Request,
+    q: str = Query(""),
+    table: DataTable = Depends(get_table_or_404),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Nombre de lignes par valeur de la colonne des vignettes de l'utilisateur, selon la
+    recherche et les filtres en cours (la vignette sélectionnée n'est pas appliquée :
+    chaque nombre correspond à ce qu'on obtiendra en cliquant sur la vignette)."""
+    visible_cols = _tiles_access(table, user, db)
+    tiles_col = get_tiles_column(db, table, user, visible_cols)
+    if tiles_col is None:
+        return {"column": None, "total": 0, "items": [], "more": 0}
+
+    visible_col_ids = {c.id for c in visible_cols}
+    col_filters = {k[7:]: v for k, v in request.query_params.items() if k.startswith("filter_") and v}
+    base = filter_rows_query(db, table, visible_col_ids, q, col_filters)
+    total = base.count()
+
+    row_ids = base.with_entities(TableRow.id)
+    counts = dict(
+        db.query(CellValue.value, sa_func.count(sa_func.distinct(CellValue.row_id)))
+        .filter(
+            CellValue.column_id == tiles_col.id,
+            CellValue.row_id.in_(row_ids),
+            CellValue.value.notin_(EMPTY_VALUES),
+        )
+        .group_by(CellValue.value)
+        .all()
+    )
+    # Lignes sans valeur (pas de cellule, cellule vide ou « None ») : vignette « (vide) »
+    empty = total - sum(counts.values())
+
+    def _label(value: str) -> str:
+        if tiles_col.col_type == ColumnType.BOOLEAN:
+            return _BOOL_LABELS.get(value, value)
+        return value
+
+    items = []
+    if tiles_col.col_type == ColumnType.SELECT and tiles_col.select_options:
+        # Ordre des options du « select », y compris celles sans ligne (utile pour des statuts)
+        for opt in (o.strip() for o in tiles_col.select_options.split(",")):
+            if opt and not any(it["value"] == opt for it in items):
+                items.append({"value": opt, "label": opt, "count": counts.pop(opt, 0)})
+    items += sorted(
+        ({"value": v, "label": _label(v), "count": n} for v, n in counts.items()),
+        key=lambda it: (-it["count"], it["label"].lower()),
+    )
+
+    more = max(0, len(items) - TILES_MAX)
+    items = items[:TILES_MAX]
+    if empty > 0:
+        items.append({"value": TILE_EMPTY, "label": "(vide)", "count": empty})
+    return {
+        "column": {"id": tiles_col.id, "name": tiles_col.name},
+        "total": total,
+        "items": items,
+        "more": more,
+    }
+
+
+@router.get("/{table_id}/tiles/columns")
+def table_tiles_columns(
+    table: DataTable = Depends(get_table_or_404),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Colonnes proposées pour les vignettes, avec leur nombre de valeurs différentes :
+    « select » et oui/non d'abord, puis les autres par nombre de valeurs croissant."""
+    visible_cols = _tiles_access(table, user, db)
+    candidates = [c for c in visible_cols if c.col_type != ColumnType.RELATION]
+    distinct = dict(
+        db.query(CellValue.column_id, sa_func.count(sa_func.distinct(CellValue.value)))
+        .join(TableRow, TableRow.id == CellValue.row_id)
+        .filter(
+            TableRow.table_id == table.id,
+            TableRow.deleted_at == None,  # noqa: E711
+            CellValue.column_id.in_([c.id for c in candidates]),
+            CellValue.value.notin_(EMPTY_VALUES),
+        )
+        .group_by(CellValue.column_id)
+        .all()
+    ) if candidates else {}
+    preferred = (ColumnType.SELECT, ColumnType.BOOLEAN)
+    out = [
+        {
+            "id": c.id,
+            "name": c.name,
+            "type": c.col_type.value,
+            "distinct": distinct.get(c.id, 0),
+            "suitable": c.col_type in preferred or distinct.get(c.id, 0) <= TILES_MAX,
+        }
+        for c in candidates
+    ]
+    out.sort(key=lambda c: (not c["suitable"], c["type"] not in ("select", "boolean"), c["distinct"]))
+    current = get_tiles_column(db, table, user, visible_cols)
+    return {"columns": out, "current": current.id if current else None, "max": TILES_MAX}
+
+
+@router.put("/{table_id}/tiles/column")
+def set_tiles_column(
+    data: TilesColumnIn,
+    table: DataTable = Depends(get_table_or_404),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Choisit (ou retire, col_id = null) la colonne des vignettes de l'utilisateur."""
+    visible_cols = _tiles_access(table, user, db)
+    if data.col_id is not None and not any(
+        c.id == data.col_id and c.col_type != ColumnType.RELATION for c in visible_cols
+    ):
+        raise HTTPException(status_code=400, detail="Colonne invalide pour les vignettes.")
+    pref = db.query(UserTablePref).filter_by(user_id=user.id, table_id=table.id).first()
+    if pref is None:
+        pref = UserTablePref(user_id=user.id, table_id=table.id)
+        db.add(pref)
+    pref.tiles_col_id = data.col_id
+    db.commit()
+    return {"col_id": data.col_id}
 
 
 @router.get("/{table_id}/edit", response_class=HTMLResponse)
@@ -1135,6 +1216,7 @@ def delete_table_permanent(
 
     # Même raison : des blocs calendrier orphelins seraient repris par une future table de même id.
     db.execute(sa_delete(CalendarBlock).where(CalendarBlock.table_id == table.id))
+    db.execute(sa_delete(UserTablePref).where(UserTablePref.table_id == table.id))
 
     # Contrairement aux logs, une alerte n'a pas vocation à survivre à sa table : on la
     # supprime (objet par objet pour que le cascade ORM sur AlertState/AlertRecipient

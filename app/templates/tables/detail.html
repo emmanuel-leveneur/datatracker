@@ -449,8 +449,23 @@
      hx-swap="innerHTML"
      hx-trigger="refreshTable from:body"></div>
 
+<div id="tiles-menu" role="menu" aria-label="Colonne des vignettes"
+  class="hidden fixed z-50 w-80 bg-white border border-gray-200 rounded-lg shadow-lg py-1 max-h-96 overflow-y-auto text-sm"></div>
 <!-- Row form area (HTMX) -->
 <div id="row-form-area" class="mb-4"></div>
+
+{% if columns %}
+<!-- Vignettes : une par valeur de la colonne choisie par l'utilisateur (filtre rapide, toutes vues) -->
+<div id="tiles-bar" class="{% if not tiles_col %}hidden {% endif %}mb-3 bg-white border border-gray-200 rounded-xl shadow-sm px-3 py-2">
+  <div class="flex items-start gap-2">
+    <span id="tiles-col-name" class="text-xs text-gray-400 whitespace-nowrap shrink-0 pt-1.5">{{ tiles_col.name if tiles_col else '' }}</span>
+    <div id="tiles-list" class="flex flex-wrap items-center gap-1.5 min-w-0 flex-1 max-h-[30px] overflow-hidden"
+         role="group" aria-label="Filtrer par valeur"></div>
+    <button type="button" id="tiles-more" onclick="toggleTilesExpanded()"
+      class="hidden shrink-0 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition whitespace-nowrap"></button>
+  </div>
+</div>
+{% endif %}
 
 {% if lat_col and lon_col %}
 <!-- Map view -->
@@ -603,11 +618,12 @@
 <!-- Table data -->
 {% if columns %}
 <div id="filters-zone">
+  <input type="hidden" id="tile-input" name="tile" value="{{ tile | default('') }}">
   <input type="hidden" id="sort-col-input" name="sort_col" value="{{ sort_col or '' }}"
          hx-get="/tables/{{ table.id }}/rows" hx-trigger="refresh-sort"
          hx-target="#table-body" hx-include="#filters-zone, #global-search" hx-vals='{"page": 1}'>
   <input type="hidden" id="sort-dir-input" name="sort_dir" value="{{ sort_dir or 'asc' }}">
-  {% if q or col_filters %}
+  {% if q or col_filters or tile %}
   <div class="mb-2 flex justify-end">
     <button
       type="button"
@@ -621,6 +637,14 @@
     <!-- Barre outils : boutons DataTables (gauche) + page_size (droite) -->
     <div id="dt-toolbar" class="flex items-center gap-2 px-3 py-2 border-b border-gray-100 min-h-[44px] flex-wrap">
       <!-- Les boutons DT sont déplacés ici par JS après init -->
+      <div id="tiles-menu-wrap" class="relative">
+        <button type="button" id="tiles-menu-btn" onclick="toggleTilesMenu(event)" aria-haspopup="true" aria-expanded="false"
+          class="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-gray-600 hover:text-gray-800 border border-gray-200 rounded-lg hover:bg-gray-50 transition whitespace-nowrap">
+          <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+          Vignettes<span id="tiles-menu-current" class="text-blue-600 font-semibold">{% if tiles_col %} : {{ tiles_col.name }}{% endif %}</span>
+          <i data-lucide="chevron-down" class="w-3 h-3"></i>
+        </button>
+      </div>
       <span id="colvis-hidden-badge" class="hidden text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5 whitespace-nowrap"></span>
       <div class="ml-auto flex items-center gap-1.5 shrink-0">
         <label class="text-xs text-gray-500 whitespace-nowrap">Lignes&nbsp;:</label>
@@ -832,6 +856,7 @@ function clearAllFilters(tableId) {
   document.querySelectorAll('#main-table thead input[type="search"]').forEach(function(inp) {
     inp.value = '';
   });
+  if (window.clearTileSelection) window.clearTileSelection();
   var ps = document.querySelector('#filters-zone [name="page_size"]');
   var psVal = ps ? ps.value : '25';
   htmx.ajax('GET', '/tables/' + tableId + '/rows?page_size=' + psVal, {
@@ -839,6 +864,290 @@ function clearAllFilters(tableId) {
     swap: 'innerHTML'
   });
 }
+
+// ── Vignettes : filtre rapide par valeur exacte (liste, carte, calendrier) ──
+// La colonne est un réglage personnel (en base). La vignette sélectionnée vit dans
+// #tile-input, à l'intérieur de #filters-zone : toutes les requêtes HTMX de la liste
+// (pagination, tri, recherche, ajout/édition…) l'envoient donc automatiquement.
+(function () {
+  var TABLE_ID = {{ table.id }};
+  var BASE = '/tables/' + TABLE_ID + '/tiles';
+  var _tilesTimer = null;
+  var _tilesData = null;
+  var _expanded = false;
+  var _listStale = false;   // vignette changée hors de la vue liste : à recharger au retour
+
+  function tileInput() { return document.getElementById('tile-input'); }
+  function currentTile() { var el = tileInput(); return el ? el.value : ''; }
+
+  function currentMode() {
+    var mv = document.getElementById('map-view');
+    var cv = document.getElementById('calendar-view');
+    if (mv && !mv.classList.contains('hidden')) return 'map';
+    if (cv && !cv.classList.contains('hidden')) return 'calendar';
+    return 'list';
+  }
+
+  // Recherche + filtres de la vue affichée (sans la vignette : les nombres doivent
+  // correspondre à ce qu'on obtiendra en cliquant sur chaque vignette)
+  function filterParams() {
+    var params = new URLSearchParams();
+    var qEl = document.getElementById('global-search');
+    if (qEl && qEl.value) params.set('q', qEl.value);
+    var mode = currentMode();
+    var container = document.getElementById(
+      mode === 'map' ? 'map-filter-bar' : (mode === 'calendar' ? 'calendar-filter-bar' : 'filters-zone'));
+    if (container) {
+      container.querySelectorAll('[name^="filter_"]').forEach(function (el) {
+        if (el.value) params.set(el.name, el.value);
+      });
+    }
+    return params;
+  }
+
+  function reloadList() {
+    var zone = document.getElementById('filters-zone');
+    if (!zone || !document.getElementById('table-body')) return;
+    var params = new URLSearchParams();
+    zone.querySelectorAll('input[name], select[name]').forEach(function (el) {
+      if (el.value) params.set(el.name, el.value);
+    });
+    var qEl = document.getElementById('global-search');
+    if (qEl && qEl.value) params.set('q', qEl.value);
+    params.set('page', '1');
+    htmx.ajax('GET', '/tables/' + TABLE_ID + '/rows?' + params.toString(), {
+      target: '#table-body', swap: 'innerHTML'
+    });
+  }
+
+  function reloadCurrentView() {
+    var mode = currentMode();
+    if (mode === 'list') { reloadList(); return; }
+    _listStale = true;
+    if (mode === 'map' && window.reloadMapView) window.reloadMapView();
+    if (mode === 'calendar' && window.reloadCalendarView) window.reloadCalendarView();
+  }
+
+  function tileButton(label, count, value, active) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.title = label + ' : ' + count + ' ligne(s)';
+    btn.className = 'inline-flex items-center gap-1.5 max-w-[16rem] px-2.5 py-1 rounded-lg border text-xs transition ' +
+      (active
+        ? 'bg-blue-600 border-blue-600 text-white'
+        : 'bg-white border-gray-200 hover:bg-gray-50 ' + (count ? 'text-gray-700' : 'text-gray-400'));
+    var text = document.createElement('span');
+    text.className = 'truncate' + (value === '__vide__' ? ' italic' : '');
+    text.textContent = label;
+    var badge = document.createElement('span');
+    badge.className = 'shrink-0 rounded-full px-1.5 text-[10px] font-semibold ' +
+      (active ? 'bg-white/25 text-white' : 'bg-gray-100 text-gray-500');
+    badge.textContent = String(count);
+    btn.appendChild(text);
+    btn.appendChild(badge);
+    btn.addEventListener('click', function () { selectTile(value); });
+    return btn;
+  }
+
+  function render() {
+    var bar = document.getElementById('tiles-bar');
+    var list = document.getElementById('tiles-list');
+    var more = document.getElementById('tiles-more');
+    if (!bar || !list) return;
+    var data = _tilesData;
+    if (!data || !data.column) { bar.classList.add('hidden'); return; }
+    bar.classList.remove('hidden');
+    document.getElementById('tiles-col-name').textContent = data.column.name;
+
+    var sel = currentTile();
+    var items = data.items.slice();
+    // Vignette sélectionnée absente des résultats (valeur modifiée, autres filtres…) :
+    // on la garde visible pour qu'elle reste désélectionnable
+    if (sel && !items.some(function (it) { return it.value === sel; })) {
+      items.unshift({ value: sel, label: sel === '__vide__' ? '(vide)' : sel, count: 0 });
+    }
+    // Rangée repliée : la vignette sélectionnée passe juste après « Tout » pour ne
+    // jamais être cachée (sinon un filtre serait actif sans qu'on le voie)
+    if (sel && !_expanded) {
+      var idx = items.findIndex(function (it) { return it.value === sel; });
+      if (idx > 0) items.unshift(items.splice(idx, 1)[0]);
+    }
+    list.innerHTML = '';
+    list.appendChild(tileButton('Tout', data.total, '', !sel));
+    items.forEach(function (it) {
+      list.appendChild(tileButton(it.label, it.count, it.value, it.value === sel));
+    });
+
+    // Une seule ligne repliée : on compte les vignettes passées à la ligne
+    list.classList.toggle('max-h-[30px]', !_expanded);
+    var first = list.firstElementChild;
+    var hidden = 0;
+    if (first) {
+      Array.prototype.forEach.call(list.children, function (el) {
+        if (el.offsetTop > first.offsetTop) hidden++;
+      });
+    }
+    var wrapped = _expanded ? list.scrollHeight > 34 : hidden > 0;
+    if (more) {
+      more.classList.toggle('hidden', !wrapped && !data.more);
+      if (_expanded) more.textContent = 'Réduire';
+      else more.textContent = '+ ' + hidden + ' autre' + (hidden > 1 ? 's' : '');
+      if (_expanded && data.more) more.textContent = 'Réduire (' + data.more + ' valeurs non affichées)';
+    }
+  }
+
+  function refresh(immediate) {
+    clearTimeout(_tilesTimer);
+    _tilesTimer = setTimeout(function () {
+      fetch(BASE + '?' + filterParams().toString())
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) { _tilesData = data; render(); })
+        .catch(function () {});
+    }, immediate ? 0 : 250);
+  }
+  window.refreshTiles = refresh;
+
+  function selectTile(value) {
+    var el = tileInput();
+    if (!el) return;
+    el.value = (value === el.value) ? '' : value;   // recliquer = désélectionner
+    render();
+    reloadCurrentView();
+  }
+
+  window.clearTileSelection = function () {
+    var el = tileInput();
+    if (el) el.value = '';
+    render();
+  };
+
+  window.toggleTilesExpanded = function () {
+    _expanded = !_expanded;
+    render();
+  };
+
+  window.onTilesViewChange = function (mode) {
+    if (mode === 'list' && _listStale) { _listStale = false; reloadList(); }
+    refresh(true);
+  };
+
+  // ── Menu « Vignettes » : choix de la colonne ───────────────────────────────
+  function menuEl() { return document.getElementById('tiles-menu'); }
+
+  function closeMenu() {
+    var m = menuEl();
+    if (m) m.classList.add('hidden');
+    var b = document.getElementById('tiles-menu-btn');
+    if (b) b.setAttribute('aria-expanded', 'false');
+  }
+
+  function menuItem(label, hint, checked, muted, onClick) {
+    var it = document.createElement('button');
+    it.type = 'button';
+    it.setAttribute('role', 'menuitemradio');
+    it.setAttribute('aria-checked', checked ? 'true' : 'false');
+    it.className = 'w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-gray-50 ' +
+      (muted ? 'text-gray-400' : 'text-gray-700');
+    var dot = document.createElement('span');
+    dot.className = 'w-3 h-3 rounded-full border shrink-0 ' + (checked ? 'border-blue-600 bg-blue-600' : 'border-gray-300');
+    var name = document.createElement('span');
+    name.className = 'flex-1 truncate' + (checked ? ' font-semibold' : '');
+    name.textContent = label;
+    it.appendChild(dot);
+    it.appendChild(name);
+    if (hint) {
+      var h = document.createElement('span');
+      h.className = 'text-xs text-gray-400 whitespace-nowrap';
+      h.textContent = hint;
+      it.appendChild(h);
+    }
+    it.addEventListener('click', onClick);
+    return it;
+  }
+
+  function setColumn(colId, colName) {
+    closeMenu();
+    var label = document.getElementById('tiles-menu-current');
+    if (label) label.textContent = colName ? ' : ' + colName : '';
+    fetch(BASE + '/column', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ col_id: colId }),
+    }).then(function (r) {
+      if (!r.ok) throw new Error();
+      return r.json();
+    }).then(function () {
+      var hadTile = !!currentTile();
+      var el = tileInput();
+      if (el) el.value = '';           // l'ancienne vignette ne concerne plus la nouvelle colonne
+      _expanded = false;
+      if (hadTile) reloadCurrentView();
+      _tilesData = null;
+      render();
+      refresh(true);
+    }).catch(function () { alert("Impossible d'enregistrer la colonne des vignettes."); });
+  }
+
+  function renderMenu(data) {
+    var m = menuEl();
+    m.innerHTML = '';
+    m.appendChild(menuItem('Aucune', '', data.current === null, false, function () { setColumn(null, ''); }));
+    var sepDone = false;
+    data.columns.forEach(function (c) {
+      if (!c.suitable && !sepDone) {
+        sepDone = true;
+        var sep = document.createElement('div');
+        sep.className = 'px-3 pt-2 pb-1 text-[10px] uppercase tracking-wide text-gray-400 border-t border-gray-100 mt-1';
+        sep.textContent = 'Peu adaptées (plus de ' + data.max + ' valeurs)';
+        m.appendChild(sep);
+      }
+      var hint = c.distinct + ' valeur' + (c.distinct > 1 ? 's' : '');
+      m.appendChild(menuItem(c.name, hint, c.id === data.current, !c.suitable, function () {
+        setColumn(c.id, c.name);
+      }));
+    });
+  }
+
+  window.toggleTilesMenu = function (e) {
+    if (e) e.stopPropagation();
+    var m = menuEl();
+    var btn = document.getElementById('tiles-menu-btn');
+    if (!m || !btn) return;
+    if (!m.classList.contains('hidden')) { closeMenu(); return; }
+    var r = btn.getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 328)) + 'px';
+    m.style.top = (r.bottom + 4) + 'px';
+    m.innerHTML = '<div class="px-3 py-2 text-xs text-gray-400">Chargement…</div>';
+    m.classList.remove('hidden');
+    btn.setAttribute('aria-expanded', 'true');
+    fetch(BASE + '/columns')
+      .then(function (r) { return r.json(); })
+      .then(renderMenu)
+      .catch(function () { m.innerHTML = '<div class="px-3 py-2 text-xs text-red-500">Erreur de chargement</div>'; });
+  };
+
+  document.addEventListener('click', function (e) {
+    var m = menuEl();
+    if (m && !m.classList.contains('hidden') && !m.contains(e.target)) closeMenu();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenu(); });
+  window.addEventListener('scroll', closeMenu, true);
+  window.addEventListener('resize', function () { closeMenu(); render(); });
+
+  // ── Rafraîchissement des nombres ───────────────────────────────────────────
+  // Liste : après chaque rechargement du tableau (recherche, filtres, ajout, édition…)
+  document.body.addEventListener('htmx:afterSwap', function (e) {
+    if (e.detail.target && e.detail.target.id === 'table-body') refresh();
+  });
+  // Carte / calendrier : à la saisie dans leurs filtres ou la recherche globale
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (currentMode() !== 'list' && t && (t.id === 'global-search' || (t.name && t.name.indexOf('filter_') === 0))) refresh();
+  });
+
+  {% if tiles_col %}document.addEventListener('DOMContentLoaded', function () { refresh(true); });{% endif %}
+})();
 // Overlay de traitement des alertes
 (function() {
   var _t1 = null, _t2 = null;
@@ -1633,8 +1942,16 @@ document.addEventListener('click', function(e) {
         if (el.value) params.set(el.name, el.value);
       });
     }
+    var tileEl = document.getElementById('tile-input');
+    if (tileEl && tileEl.value) params.set('tile', tileEl.value);
     return params;
   }
+
+  // Rechargement de la carte / du calendrier depuis la rangée de vignettes
+  window.reloadMapView = function() { if (_map) loadMarkers(collectFilterParams()); };
+  window.reloadCalendarView = function() {
+    {% if date_cols %}if (_calendar) _calendar.refetchEvents();{% endif %}
+  };
 
   // ── Synchronisation des valeurs entre les deux barres ────────────────────
   function syncFilters(fromId, toId) {
@@ -1759,6 +2076,7 @@ document.addEventListener('click', function(e) {
       btnList.classList.add(...activeClass);
     }
     lucide.createIcons();
+    if (window.onTilesViewChange) window.onTilesViewChange(mode);
   }
 
   window.setViewMode = function (mode) {
@@ -1772,8 +2090,9 @@ document.addEventListener('click', function(e) {
     if (bar) bar.querySelectorAll('[name^="filter_"]').forEach(function(el) { el.value = ''; });
     var qEl = document.getElementById('global-search');
     if (qEl) qEl.value = '';
+    if (window.clearTileSelection) window.clearTileSelection();
     updateFilterIndicator('map-filter-bar', 'map-filter-badge', 'map-filter-chips');
-    if (_map) loadMarkers(new URLSearchParams());
+    if (_map) loadMarkers(collectFilterParams());
   };
 
   // ── Initialisation Leaflet (une seule fois) ────────────────────────────────
@@ -2292,6 +2611,7 @@ document.addEventListener('click', function(e) {
     if (bar) bar.querySelectorAll('[name^="filter_"]').forEach(function(el) { el.value = ''; });
     var qEl = document.getElementById('global-search');
     if (qEl) qEl.value = '';
+    if (window.clearTileSelection) window.clearTileSelection();
     updateFilterIndicator('calendar-filter-bar', 'calendar-filter-badge', 'calendar-filter-chips');
     if (_calendar) _calendar.refetchEvents();
   };
