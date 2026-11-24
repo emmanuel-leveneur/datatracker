@@ -6,7 +6,7 @@ from app.activity import log_action
 from app.database import get_db
 from app.dependencies import require_admin
 from app.models import (
-    ColumnPermission, DataTable, PermissionLevel,
+    CalendarBlock, ColumnPermission, DataTable, PermissionLevel,
     TableOwner, TablePermission, User,
 )
 
@@ -60,6 +60,7 @@ def delete_user(
         raise HTTPException(status_code=400, detail="Impossible de supprimer son propre compte")
     log_action(db, current_user, "delete_user", "user",
                resource_id=target.id, resource_name=target.email.split("@")[0])
+    db.query(CalendarBlock).filter_by(user_id=target.id).delete()
     db.delete(target)
     db.commit()
     return RedirectResponse(url="/admin/users", status_code=status.HTTP_303_SEE_OTHER)

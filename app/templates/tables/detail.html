@@ -516,22 +516,16 @@
 
 {% if date_cols %}
 <!-- Calendar view -->
-<div id="calendar-view" class="hidden" data-default-date-col="{{ date_cols[0].id }}">
+<div id="calendar-view" class="hidden">
   <div id="calendar-filter-bar" class="mb-3 bg-white border border-gray-200 rounded-xl shadow-sm">
     <div class="flex flex-wrap items-center gap-2 px-3 py-2">
-      {% if date_cols | length > 1 %}
-      <div class="flex items-center gap-1.5 shrink-0">
-        <i data-lucide="calendar-days" class="w-3.5 h-3.5 text-gray-400 shrink-0"></i>
-        <span class="text-xs text-gray-500 whitespace-nowrap">Colonne date</span>
-        <select id="calendar-date-col-select" onchange="onCalendarDateColChange()"
-          class="border border-gray-300 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white">
-          {% for col in date_cols %}
-          <option value="{{ col.id }}">{{ col.name }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      {% endif %}
-      <button type="button" onclick="toggleFilterPanel('calendar-filter-panel', 'calendar-filter-toggle-icon')"
+      <!-- Blocs d'affichage personnels : une étiquette par bloc (clic = afficher/masquer, crayon = régler) -->
+      <div id="calendar-blocks" class="flex flex-wrap items-center gap-1.5 min-w-0"></div>
+      <button type="button" id="calendar-block-add" onclick="addCalendarBlock()"
+        class="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 border border-dashed border-blue-300 rounded-lg hover:bg-blue-50 transition">
+        <i data-lucide="plus" class="w-3.5 h-3.5"></i> Ajouter
+      </button>
+      <button type="button" onclick="closeCalendarBlockPanel(); toggleFilterPanel('calendar-filter-panel', 'calendar-filter-toggle-icon')"
         class="ml-auto flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-gray-600 hover:text-gray-800 border border-gray-200 rounded-lg hover:bg-gray-50 transition">
         <i data-lucide="filter" class="w-3.5 h-3.5"></i>
         Filtres
@@ -544,6 +538,45 @@
       </button>
     </div>
     <div id="calendar-filter-chips" class="hidden flex flex-wrap gap-1.5 px-3 pb-2"></div>
+    <div id="calendar-block-panel" class="hidden flex flex-wrap items-end gap-x-5 gap-y-3 px-3 pb-3 pt-2 border-t border-gray-100">
+      <label class="flex flex-col gap-0.5">
+        <span class="text-xs text-gray-400">Colonne date</span>
+        <select id="cal-block-date" onchange="saveCalendarBlockField('date_col_id', this.value)"
+          class="border border-gray-300 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white">
+          {% for col in date_cols %}<option value="{{ col.id }}">{{ col.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="flex flex-col gap-0.5">
+        <span class="text-xs text-gray-400">Date de fin <span class="text-gray-300">(facultatif)</span></span>
+        <select id="cal-block-end" onchange="saveCalendarBlockField('end_col_id', this.value)"
+          class="border border-gray-300 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white">
+          <option value="">— Aucune (un jour) —</option>
+          {% for col in date_cols %}<option value="{{ col.id }}">{{ col.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="flex flex-col gap-0.5">
+        <span class="text-xs text-gray-400">Libellé</span>
+        <select id="cal-block-label" onchange="saveCalendarBlockField('label_col_id', this.value)"
+          class="border border-gray-300 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white">
+          <option value="">— Automatique —</option>
+          {% for col in columns %}{% if col.col_type.value != 'relation' %}<option value="{{ col.id }}">{{ col.name }}</option>{% endif %}{% endfor %}
+        </select>
+      </label>
+      <div class="flex flex-col gap-1">
+        <span class="text-xs text-gray-400">Couleur</span>
+        <div id="cal-block-colors" class="flex items-center gap-1.5"></div>
+      </div>
+      <div class="ml-auto flex items-center gap-2">
+        <button type="button" id="cal-block-delete" onclick="deleteCalendarBlock()"
+          class="flex items-center gap-1 px-2.5 py-1 text-xs text-red-500 hover:text-red-700 border border-red-200 rounded-lg hover:bg-red-50 transition disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Supprimer
+        </button>
+        <button type="button" onclick="closeCalendarBlockPanel()"
+          class="px-2.5 py-1 text-xs text-gray-500 hover:text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 transition">
+          Fermer
+        </button>
+      </div>
+    </div>
     <div id="calendar-filter-panel" class="hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 px-3 pb-3 pt-2 border-t border-gray-100">
       {% for col in columns %}
       <label class="flex flex-col gap-0.5">
@@ -1928,11 +1961,210 @@ document.addEventListener('click', function(e) {
   var _calendar = null;
   var _calFilterTimer = null;
 
-  function getCalendarDateCol() {
-    var sel = document.getElementById('calendar-date-col-select');
-    if (sel) return sel.value;
-    var view = document.getElementById('calendar-view');
-    return view ? view.dataset.defaultDateCol : '';
+  // ── Blocs d'affichage personnels (une source FullCalendar par bloc) ──────
+  var CAL_BLOCKS_URL = '/tables/{{ table.id }}/calendar-blocks';
+  var _calBlocks = [];          // [{id, date_col_id, date_col_name, end_col_id, label_col_id, color, visible}]
+  var _calPalette = [];
+  var _calEditingId = null;     // bloc dont le panneau de réglage est ouvert
+  var _calMaxBlocks = 0;
+
+  function calSourceId(block) { return 'block-' + block.id; }
+
+  function calBlockFetcher(block) {
+    return function(info, successCallback, failureCallback) {
+      var params = collectFilterParams();
+      params.set('date_col', block.date_col_id);
+      if (block.end_col_id) params.set('end_col', block.end_col_id);
+      if (block.label_col_id) params.set('label_col', block.label_col_id);
+      fetch('/tables/{{ table.id }}/events?' + params.toString())
+        .then(function(r) { return r.json(); })
+        .then(successCallback)
+        .catch(failureCallback);
+    };
+  }
+
+  // (Re)crée la source d'un bloc : la couleur est portée par la source, donc tout
+  // changement de réglage passe par un retrait + ajout plutôt qu'un simple refetch.
+  function syncCalendarSource(block) {
+    if (!_calendar) return;
+    var existing = _calendar.getEventSourceById(calSourceId(block));
+    if (existing) existing.remove();
+    if (block.visible) {
+      _calendar.addEventSource({
+        id: calSourceId(block),
+        events: calBlockFetcher(block),
+        color: block.color,
+      });
+    }
+  }
+
+  function calBlockById(id) {
+    return _calBlocks.find(function(b) { return b.id === id; }) || null;
+  }
+
+  function calApi(method, url, body) {
+    var opts = { method: method, headers: {} };
+    if (body !== undefined) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(url, opts).then(function(r) {
+      return r.json().catch(function() { return {}; }).then(function(data) {
+        if (!r.ok) throw new Error((data && data.detail) || ('Erreur ' + r.status));
+        return data;
+      });
+    });
+  }
+
+  function calBlockTitle(block) {
+    var title = block.date_col_name;
+    if (block.end_col_id) {
+      var endOpt = document.querySelector('#cal-block-end option[value="' + block.end_col_id + '"]');
+      if (endOpt) title += ' → ' + endOpt.textContent;
+    }
+    return title;
+  }
+
+  function renderCalendarBlocks() {
+    var zone = document.getElementById('calendar-blocks');
+    if (!zone) return;
+    var addBtn = document.getElementById('calendar-block-add');
+    if (addBtn) addBtn.classList.toggle('hidden', _calMaxBlocks > 0 && _calBlocks.length >= _calMaxBlocks);
+    zone.innerHTML = '';
+    _calBlocks.forEach(function(block) {
+      var chip = document.createElement('div');
+      chip.className = 'inline-flex items-center rounded-lg border text-xs transition ' +
+        (block.id === _calEditingId ? 'border-blue-400 ring-1 ring-blue-300 bg-blue-50' : 'border-gray-200 bg-white hover:bg-gray-50');
+
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'flex items-center gap-1.5 pl-2 pr-1.5 py-1' + (block.visible ? ' text-gray-700' : ' text-gray-400');
+      toggle.title = block.visible ? 'Masquer dans le calendrier' : 'Afficher dans le calendrier';
+      var dot = document.createElement('span');
+      dot.className = 'w-2.5 h-2.5 rounded-full shrink-0 border';
+      dot.style.borderColor = block.color;
+      dot.style.backgroundColor = block.visible ? block.color : 'transparent';
+      var name = document.createElement('span');
+      name.textContent = calBlockTitle(block);
+      if (!block.visible) name.className = 'line-through';
+      toggle.appendChild(dot);
+      toggle.appendChild(name);
+      toggle.addEventListener('click', function() {
+        saveCalendarBlock(block.id, { visible: !block.visible });
+      });
+
+      var edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'px-1.5 py-1 text-gray-400 hover:text-blue-600 border-l border-gray-200';
+      edit.title = 'Régler ce bloc';
+      edit.setAttribute('aria-label', 'Régler le bloc ' + block.date_col_name);
+      edit.innerHTML = '<i data-lucide="pencil" class="w-3 h-3"></i>';
+      edit.addEventListener('click', function() {
+        if (_calEditingId === block.id) closeCalendarBlockPanel();
+        else openCalendarBlockPanel(block.id);
+      });
+
+      chip.appendChild(toggle);
+      chip.appendChild(edit);
+      zone.appendChild(chip);
+    });
+    if (window.lucide) lucide.createIcons();
+  }
+
+  function renderCalendarBlockPanel() {
+    var block = calBlockById(_calEditingId);
+    var panel = document.getElementById('calendar-block-panel');
+    if (!panel) return;
+    if (!block) { panel.classList.add('hidden'); return; }
+    document.getElementById('cal-block-date').value = String(block.date_col_id);
+    document.getElementById('cal-block-end').value = block.end_col_id ? String(block.end_col_id) : '';
+    document.getElementById('cal-block-label').value = block.label_col_id ? String(block.label_col_id) : '';
+    var colors = document.getElementById('cal-block-colors');
+    colors.innerHTML = '';
+    _calPalette.forEach(function(color) {
+      var sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = 'w-6 h-6 rounded-full flex items-center justify-center text-white text-xs font-bold transition hover:scale-110' +
+        (color === block.color ? ' ring-2 ring-offset-1 ring-gray-400' : '');
+      sw.style.backgroundColor = color;
+      sw.title = color;
+      sw.setAttribute('aria-label', 'Couleur ' + color);
+      if (color === block.color) sw.textContent = '✓';
+      sw.addEventListener('click', function() { saveCalendarBlockField('color', color); });
+      colors.appendChild(sw);
+    });
+    var del = document.getElementById('cal-block-delete');
+    del.disabled = _calBlocks.length <= 1;
+    del.title = del.disabled ? 'Le calendrier doit garder au moins un bloc' : 'Supprimer ce bloc';
+    panel.classList.remove('hidden');
+  }
+
+  function openCalendarBlockPanel(id) {
+    _calEditingId = id;
+    // Un seul panneau ouvert à la fois : on referme celui des filtres
+    var fp = document.getElementById('calendar-filter-panel');
+    if (fp && !fp.classList.contains('hidden')) toggleFilterPanel('calendar-filter-panel', 'calendar-filter-toggle-icon');
+    renderCalendarBlocks();
+    renderCalendarBlockPanel();
+    resizeCalendarEl();
+  }
+
+  window.closeCalendarBlockPanel = function() {
+    if (_calEditingId === null) return;
+    _calEditingId = null;
+    renderCalendarBlocks();
+    renderCalendarBlockPanel();
+    resizeCalendarEl();
+  };
+
+  function saveCalendarBlock(id, changes) {
+    return calApi('PATCH', CAL_BLOCKS_URL + '/' + id, changes).then(function(updated) {
+      var i = _calBlocks.findIndex(function(b) { return b.id === id; });
+      if (i >= 0) _calBlocks[i] = updated;
+      renderCalendarBlocks();
+      renderCalendarBlockPanel();
+      syncCalendarSource(updated);
+    }).catch(function(err) {
+      alert(err.message);
+      renderCalendarBlockPanel();  // remet les champs sur la valeur enregistrée
+    });
+  }
+
+  window.saveCalendarBlockField = function(field, value) {
+    if (_calEditingId === null) return;
+    var changes = {};
+    if (field === 'color') changes.color = value;
+    else changes[field] = value ? parseInt(value, 10) : null;
+    saveCalendarBlock(_calEditingId, changes);
+  };
+
+  window.addCalendarBlock = function() {
+    calApi('POST', CAL_BLOCKS_URL, {}).then(function(block) {
+      _calBlocks.push(block);
+      syncCalendarSource(block);
+      openCalendarBlockPanel(block.id);
+    }).catch(function(err) { alert(err.message); });
+  };
+
+  window.deleteCalendarBlock = function() {
+    var block = calBlockById(_calEditingId);
+    if (!block || _calBlocks.length <= 1) return;
+    calApi('DELETE', CAL_BLOCKS_URL + '/' + block.id).then(function() {
+      var src = _calendar && _calendar.getEventSourceById(calSourceId(block));
+      if (src) src.remove();
+      _calBlocks = _calBlocks.filter(function(b) { return b.id !== block.id; });
+      closeCalendarBlockPanel();
+    }).catch(function(err) { alert(err.message); });
+  };
+
+  function loadCalendarBlocks() {
+    calApi('GET', CAL_BLOCKS_URL).then(function(data) {
+      _calBlocks = data.blocks || [];
+      _calPalette = data.palette || [];
+      _calMaxBlocks = data.max_blocks || 0;
+      renderCalendarBlocks();
+      _calBlocks.forEach(syncCalendarSource);
+    }).catch(function(err) { console.error('Blocs calendrier :', err); });
   }
 
   function resizeCalendarEl() {
@@ -1956,18 +2188,19 @@ document.addEventListener('click', function(e) {
   function initCalendar() {
     if (!_calendar) {
       var calEl = document.getElementById('calendar-el');
+      // Vue Année / Mois mémorisée par table. En vue année, la hauteur des cases est fixe :
+      // dès que plusieurs blocs tombent le même jour, FullCalendar n'affiche plus que « +N ».
+      // La vue mois permet alors de voir tous les blocs côte à côte.
+      var CAL_VIEW_KEY = 'calview_{{ table.id }}';
+      var savedView = localStorage.getItem(CAL_VIEW_KEY);
       _calendar = new FullCalendar.Calendar(calEl, {
-        initialView: 'multiMonthYear',
+        initialView: savedView === 'dayGridMonth' ? 'dayGridMonth' : 'multiMonthYear',
         height: '100%',
         locale: 'fr',
-        headerToolbar: { left: 'prev,next today', center: 'title', right: '' },
-        events: function(info, successCallback, failureCallback) {
-          var params = collectFilterParams();
-          params.set('date_col', getCalendarDateCol());
-          fetch('/tables/{{ table.id }}/events?' + params.toString())
-            .then(function(r) { return r.json(); })
-            .then(successCallback)
-            .catch(failureCallback);
+        headerToolbar: { left: 'prev,next today', center: 'title', right: 'multiMonthYear,dayGridMonth' },
+        views: {
+          multiMonthYear: { buttonText: 'Année' },
+          dayGridMonth: { buttonText: 'Mois' },
         },
         eventClick: function(info) {
           info.jsEvent.preventDefault();
@@ -1981,10 +2214,12 @@ document.addEventListener('click', function(e) {
           // "l'année affichée" quel que soit le point d'entrée (prev/next/today/sélecteur).
           var mid = new Date((info.start.getTime() + info.end.getTime()) / 2);
           syncCalendarYearSelect(mid.getFullYear());
+          localStorage.setItem(CAL_VIEW_KEY, info.view.type);
         },
       });
       populateCalendarYearSelect();
       _calendar.render();
+      loadCalendarBlocks();
 
       var bar = document.getElementById('calendar-filter-bar');
       if (bar) {
@@ -2006,10 +2241,6 @@ document.addEventListener('click', function(e) {
       _calendar.refetchEvents();
     }
   }
-
-  window.onCalendarDateColChange = function() {
-    if (_calendar) _calendar.refetchEvents();
-  };
 
   // ── Sélecteur "Aller à l'année" ─────────────────────────────────────────────
   function populateCalendarYearSelect() {

@@ -1,7 +1,8 @@
 import re
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 from sqlalchemy import delete as sa_delete, func as sa_func, select, update as sa_update
 from sqlalchemy.orm import Session, subqueryload
 from app.activity import log_action
@@ -9,7 +10,7 @@ from app.database import get_db
 from app.dependencies import can_access_table, get_current_user, get_table_or_404, is_table_owner
 from app.import_utils import infer_column_type, normalize_value, MAX_ROWS
 from app.models import (
-    ActivityLog, Alert, AlertNotification, CellValue, ColumnType, DataTable, SyncAuthType,
+    ActivityLog, Alert, AlertNotification, CalendarBlock, CellValue, ColumnType, DataTable, SyncAuthType,
     TableColumn, TableFavorite, TableOwner, TablePermission, TableRow, TableSync, User,
 )
 
@@ -582,11 +583,38 @@ def _normalize_event_date(value: str | None) -> str | None:
     return value
 
 
+def _parse_event_dt(value: str):
+    from datetime import datetime as _dt
+    try:
+        return _dt.fromisoformat(value.strip().replace(" ", "T", 1))
+    except ValueError:
+        return None
+
+
+def _event_end(start: str, end_raw: str | None) -> str | None:
+    """Date de fin d'un événement pour FullCalendar, ou None (événement d'un jour).
+    La fin saisie est inclusive alors que FullCalendar attend une fin exclusive pour
+    les journées entières : on ajoute un jour quand la fin est une date sans heure.
+    Une fin illisible ou antérieure au début est ignorée."""
+    from datetime import timedelta
+    end = _normalize_event_date(end_raw)
+    if not end:
+        return None
+    start_dt, end_dt = _parse_event_dt(start), _parse_event_dt(end)
+    if start_dt is None or end_dt is None or end_dt < start_dt:
+        return None
+    if len(end.strip()) == 10:  # YYYY-MM-DD : journée entière
+        return (end_dt + timedelta(days=1)).date().isoformat()
+    return end
+
+
 @router.get("/{table_id}/events")
 def table_events(
     request: Request,
     q: str = Query(""),
     date_col: int = Query(...),
+    end_col: str = Query(""),
+    label_col: str = Query(""),
     table: DataTable = Depends(get_table_or_404),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -634,16 +662,219 @@ def table_events(
 
     rows = base.options(subqueryload(TableRow.cell_values)).all()
 
+    # Colonnes facultatives du bloc : ignorées si inconnues, masquées ou d'un type inadapté
+    end_id = int(end_col) if end_col.strip().isdigit() else None
+    if end_id is not None and not any(c.id == end_id and c.col_type in _CAL_DATE_TYPES for c in visible_cols):
+        end_id = None
+    label_id = int(label_col) if label_col.strip().isdigit() else None
+    if label_id is not None and not any(c.id == label_id and c.col_type != ColumnType.RELATION for c in visible_cols):
+        label_id = None
+
     events = []
     for row in rows:
         cells = {cv.column_id: cv.value for cv in row.cell_values if cv.column_id in visible_col_ids}
         start = _normalize_event_date(cells.get(date_col))
         if not start:
             continue
-        title = next((cells[c.id] for c in other_cols if cells.get(c.id)), f"#{row.id}")
-        events.append({"id": row.id, "row_id": row.id, "title": title, "start": start})
+        if label_id is not None:
+            label = cells.get(label_id)
+            title = label if label and label != "None" else f"#{row.id}"
+        else:
+            title = next((cells[c.id] for c in other_cols if cells.get(c.id)), f"#{row.id}")
+        event = {"id": row.id, "row_id": row.id, "title": title, "start": start}
+        end = _event_end(start, cells.get(end_id)) if end_id is not None else None
+        if end:
+            event["end"] = end
+        events.append(event)
 
     return events
+
+
+# ── Calendrier : blocs d'affichage personnels ───────────────────────────────
+
+_CAL_DATE_TYPES = (ColumnType.DATE, ColumnType.DATETIME)
+CALENDAR_PALETTE = ["#2563eb", "#dc2626", "#9333ea", "#16a34a", "#ca8a04", "#ea580c", "#0891b2", "#db2777"]
+CALENDAR_MAX_BLOCKS = 12
+
+
+class CalendarBlockIn(BaseModel):
+    """Champs modifiables d'un bloc. Seuls les champs envoyés sont pris en compte ;
+    end_col_id / label_col_id à null = « aucune » (libellé automatique, événement d'un jour)."""
+    date_col_id: int | None = None
+    end_col_id: int | None = None
+    label_col_id: int | None = None
+    color: str | None = None
+    visible: bool | None = None
+
+
+def _calendar_access(table: DataTable, user: User, db: Session):
+    """Vérifie l'accès en lecture et renvoie les colonnes visibles de l'utilisateur.
+    Les blocs sont personnels : la lecture de la table suffit pour gérer les siens."""
+    if table.deleted_at is not None:
+        raise HTTPException(status_code=404)
+    if not can_access_table(table, user, db):
+        raise HTTPException(status_code=403)
+    from app.dependencies import get_visible_columns
+    return get_visible_columns(table, user, db)
+
+
+def _serialize_calendar_block(block: CalendarBlock, cols_by_id: dict) -> dict | None:
+    """Bloc tel que vu par l'utilisateur, ou None si sa colonne date n'est plus visible.
+    Une date de fin ou un libellé devenus inaccessibles sont présentés comme « aucun »."""
+    date_col = cols_by_id.get(block.date_col_id)
+    if not date_col or date_col.col_type not in _CAL_DATE_TYPES:
+        return None
+    end_col = cols_by_id.get(block.end_col_id)
+    label_col = cols_by_id.get(block.label_col_id)
+    return {
+        "id": block.id,
+        "date_col_id": date_col.id,
+        "date_col_name": date_col.name,
+        "end_col_id": end_col.id if end_col and end_col.col_type in _CAL_DATE_TYPES else None,
+        "label_col_id": label_col.id if label_col and label_col.col_type != ColumnType.RELATION else None,
+        "color": block.color,
+        "visible": block.visible,
+    }
+
+
+def _user_calendar_blocks(db: Session, table: DataTable, user: User) -> list[CalendarBlock]:
+    return (
+        db.query(CalendarBlock)
+        .filter_by(user_id=user.id, table_id=table.id)
+        .order_by(CalendarBlock.position, CalendarBlock.id)
+        .all()
+    )
+
+
+def _apply_calendar_block_fields(block: CalendarBlock, data: CalendarBlockIn, cols_by_id: dict) -> None:
+    """Valide puis applique les champs envoyés (400 si une colonne ou une couleur est invalide)."""
+    sent = data.model_fields_set
+    if "date_col_id" in sent:
+        col = cols_by_id.get(data.date_col_id)
+        if not col or col.col_type not in _CAL_DATE_TYPES:
+            raise HTTPException(status_code=400, detail="Colonne date invalide.")
+        block.date_col_id = col.id
+    if "end_col_id" in sent:
+        if data.end_col_id is None:
+            block.end_col_id = None
+        else:
+            col = cols_by_id.get(data.end_col_id)
+            if not col or col.col_type not in _CAL_DATE_TYPES:
+                raise HTTPException(status_code=400, detail="Colonne date de fin invalide.")
+            block.end_col_id = col.id
+    if "label_col_id" in sent:
+        if data.label_col_id is None:
+            block.label_col_id = None
+        else:
+            col = cols_by_id.get(data.label_col_id)
+            if not col or col.col_type == ColumnType.RELATION:
+                raise HTTPException(status_code=400, detail="Colonne libellé invalide.")
+            block.label_col_id = col.id
+    if "color" in sent:
+        color = (data.color or "").lower()
+        if color not in CALENDAR_PALETTE:
+            raise HTTPException(status_code=400, detail="Couleur invalide.")
+        block.color = color
+    if "visible" in sent and data.visible is not None:
+        block.visible = data.visible
+
+
+@router.get("/{table_id}/calendar-blocks")
+def list_calendar_blocks(
+    table: DataTable = Depends(get_table_or_404),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Blocs de l'utilisateur. S'il n'en a aucun, un bloc par défaut est créé sur la
+    1re colonne date visible : le calendrier n'est jamais vide et reste modifiable."""
+    visible_cols = _calendar_access(table, user, db)
+    cols_by_id = {c.id: c for c in visible_cols}
+    blocks = _user_calendar_blocks(db, table, user)
+    if not blocks:
+        first_date = next((c for c in visible_cols if c.col_type in _CAL_DATE_TYPES), None)
+        if first_date:
+            block = CalendarBlock(user_id=user.id, table_id=table.id, date_col_id=first_date.id,
+                                  color=CALENDAR_PALETTE[0], position=0, visible=True)
+            db.add(block)
+            db.commit()
+            blocks = [block]
+    out = [b for b in (_serialize_calendar_block(b, cols_by_id) for b in blocks) if b]
+    return {"blocks": out, "palette": CALENDAR_PALETTE, "max_blocks": CALENDAR_MAX_BLOCKS}
+
+
+@router.post("/{table_id}/calendar-blocks")
+def create_calendar_block(
+    data: CalendarBlockIn = Body(default_factory=CalendarBlockIn),
+    table: DataTable = Depends(get_table_or_404),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Nouveau bloc. Sans précision : 1re colonne date pas encore utilisée par un bloc
+    (sinon la 1re), et 1re couleur de la palette pas encore prise."""
+    visible_cols = _calendar_access(table, user, db)
+    cols_by_id = {c.id: c for c in visible_cols}
+    date_cols = [c for c in visible_cols if c.col_type in _CAL_DATE_TYPES]
+    if not date_cols:
+        raise HTTPException(status_code=400, detail="Cette table n'a aucune colonne date.")
+    existing = _user_calendar_blocks(db, table, user)
+    if len(existing) >= CALENDAR_MAX_BLOCKS:
+        raise HTTPException(status_code=400, detail=f"Maximum {CALENDAR_MAX_BLOCKS} blocs.")
+
+    used_cols = {b.date_col_id for b in existing}
+    used_colors = {b.color for b in existing}
+    block = CalendarBlock(
+        user_id=user.id,
+        table_id=table.id,
+        date_col_id=next((c.id for c in date_cols if c.id not in used_cols), date_cols[0].id),
+        color=next((c for c in CALENDAR_PALETTE if c not in used_colors),
+                   CALENDAR_PALETTE[len(existing) % len(CALENDAR_PALETTE)]),
+        position=max((b.position for b in existing), default=-1) + 1,
+        visible=True,
+    )
+    _apply_calendar_block_fields(block, data, cols_by_id)
+    db.add(block)
+    db.commit()
+    return _serialize_calendar_block(block, cols_by_id)
+
+
+def _get_own_calendar_block(db: Session, table: DataTable, user: User, block_id: int) -> CalendarBlock:
+    block = db.get(CalendarBlock, block_id)
+    if not block or block.table_id != table.id or block.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Bloc introuvable.")
+    return block
+
+
+@router.patch("/{table_id}/calendar-blocks/{block_id}")
+def update_calendar_block(
+    block_id: int,
+    data: CalendarBlockIn,
+    table: DataTable = Depends(get_table_or_404),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    visible_cols = _calendar_access(table, user, db)
+    cols_by_id = {c.id: c for c in visible_cols}
+    block = _get_own_calendar_block(db, table, user, block_id)
+    _apply_calendar_block_fields(block, data, cols_by_id)
+    db.commit()
+    out = _serialize_calendar_block(block, cols_by_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="Bloc introuvable.")
+    return out
+
+
+@router.delete("/{table_id}/calendar-blocks/{block_id}")
+def delete_calendar_block(
+    block_id: int,
+    table: DataTable = Depends(get_table_or_404),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _calendar_access(table, user, db)
+    block = _get_own_calendar_block(db, table, user, block_id)
+    db.delete(block)
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/{table_id}/edit", response_class=HTMLResponse)
@@ -901,6 +1132,9 @@ def delete_table_permanent(
     # (pas de mot-clé AUTOINCREMENT sur data_tables). Détacher les logs de cette table
     # évite qu'ils se retrouvent affichés sous une future table qui récupérerait le même id.
     db.execute(sa_update(ActivityLog).where(ActivityLog.table_id == table.id).values(table_id=None))
+
+    # Même raison : des blocs calendrier orphelins seraient repris par une future table de même id.
+    db.execute(sa_delete(CalendarBlock).where(CalendarBlock.table_id == table.id))
 
     # Contrairement aux logs, une alerte n'a pas vocation à survivre à sa table : on la
     # supprime (objet par objet pour que le cascade ORM sur AlertState/AlertRecipient

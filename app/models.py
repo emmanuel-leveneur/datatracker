@@ -212,6 +212,25 @@ class TableFavorite(Base):
     table_id: Mapped[int] = mapped_column(ForeignKey("data_tables.id"), nullable=False)
 
 
+class CalendarBlock(Base):
+    """Bloc d'affichage personnel de la vue Calendrier : une série d'événements
+    (colonne date de début, date de fin facultative, libellé, couleur) propre à un
+    utilisateur sur une table. Les colonnes ne sont pas des FK : un bloc dont une
+    colonne a disparu ou est masquée pour l'utilisateur est simplement ignoré à l'affichage."""
+    __tablename__ = "calendar_blocks"
+    __table_args__ = (Index("ix_calendar_blocks_user_table", "user_id", "table_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    table_id: Mapped[int] = mapped_column(ForeignKey("data_tables.id"), nullable=False)
+    date_col_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_col_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    label_col_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    color: Mapped[str] = mapped_column(String(7), nullable=False, default="#2563eb")
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
 class Alert(Base):
     __tablename__ = "alerts"
 
