@@ -639,9 +639,9 @@
       <!-- Les boutons DT sont déplacés ici par JS après init -->
       <div id="tiles-menu-wrap" class="relative">
         <button type="button" id="tiles-menu-btn" onclick="toggleTilesMenu(event)" aria-haspopup="true" aria-expanded="false"
-          class="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-gray-600 hover:text-gray-800 border border-gray-200 rounded-lg hover:bg-gray-50 transition whitespace-nowrap">
+          class="dt-button flex items-center gap-1.5 whitespace-nowrap">
           <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
-          Vignettes<span id="tiles-menu-current" class="text-blue-600 font-semibold">{% if tiles_col %} : {{ tiles_col.name }}{% endif %}</span>
+          <span>Vignettes<span id="tiles-menu-current" class="text-blue-600 font-semibold">{% if tiles_col %} : {{ tiles_col.name }}{% endif %}</span></span>
           <i data-lucide="chevron-down" class="w-3 h-3"></i>
         </button>
       </div>
