@@ -450,7 +450,7 @@
      hx-trigger="refreshTable from:body"></div>
 
 <div id="tiles-menu" role="menu" aria-label="Colonne des vignettes"
-  class="hidden fixed z-50 w-80 bg-white border border-gray-200 rounded-lg shadow-lg py-1 max-h-96 overflow-y-auto text-sm"></div>
+  class="hidden fixed z-50 w-80 bg-white border border-gray-200 rounded-lg shadow-lg py-1 max-h-96 overflow-y-auto overscroll-contain text-sm"></div>
 <!-- Row form area (HTMX) -->
 <div id="row-form-area" class="mb-4"></div>
 
@@ -1132,7 +1132,13 @@ function clearAllFilters(tableId) {
     if (m && !m.classList.contains('hidden') && !m.contains(e.target)) closeMenu();
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenu(); });
-  window.addEventListener('scroll', closeMenu, true);
+  // Menu en position fixe : on le ferme si la page défile, mais pas quand on fait
+  // défiler la liste des colonnes à l'intérieur du menu lui-même.
+  window.addEventListener('scroll', function (e) {
+    var m = menuEl();
+    if (m && e.target instanceof Node && m.contains(e.target)) return;
+    closeMenu();
+  }, true);
   window.addEventListener('resize', function () { closeMenu(); render(); });
 
   // ── Rafraîchissement des nombres ───────────────────────────────────────────
