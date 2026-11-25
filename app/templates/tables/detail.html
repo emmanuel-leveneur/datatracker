@@ -1283,7 +1283,10 @@ function closeAlertsPanel() {
     { extend: 'excel',  text: 'Excel',     exportOptions: exportOpts },
     { extend: 'pdf',    text: 'PDF',       exportOptions: exportOpts },
     { extend: 'print',  text: 'Imprimer',  exportOptions: exportOpts },
-    { extend: 'colvis', text: 'Colonnes',  columns: ':not(.dt-no-export)',
+    // Même flèche (lucide chevron-down) que le bouton « Vignettes » ; le « ▼ » natif
+    // de DataTables est masqué dans base.html
+    { extend: 'colvis', text: 'Colonnes<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:inline-block;width:12px;height:12px;margin-left:6px;vertical-align:-1px"><path d="m6 9 6 6 6-6"/></svg>',
+      columns: ':not(.dt-no-export)',
       columnText: function(dt, idx, title) {
         // thead a 2 lignes (noms + filtres) : lire le titre depuis la 1re ligne
         return $('#main-table thead tr:first th').eq(idx).text().trim() || title;
