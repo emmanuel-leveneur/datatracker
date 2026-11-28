@@ -458,11 +458,11 @@
 <!-- Vignettes : une par valeur de la colonne choisie par l'utilisateur (filtre rapide, toutes vues) -->
 <div id="tiles-bar" class="{% if not tiles_col %}hidden {% endif %}mb-3 bg-white border border-gray-200 rounded-xl shadow-sm px-3 py-2">
   <div class="flex items-start gap-2">
-    <span id="tiles-col-name" class="text-xs text-gray-400 whitespace-nowrap shrink-0 pt-1.5">{{ tiles_col.name if tiles_col else '' }}</span>
-    <div id="tiles-list" class="flex flex-wrap items-center gap-1.5 min-w-0 flex-1 max-h-[30px] overflow-hidden"
+    <span id="tiles-col-name" class="text-xs text-gray-400 whitespace-nowrap shrink-0 pt-2.5">{{ tiles_col.name if tiles_col else '' }}</span>
+    <div id="tiles-list" class="flex flex-wrap items-center gap-1.5 min-w-0 flex-1 max-h-9 overflow-hidden"
          role="group" aria-label="Filtrer par valeur"></div>
     <button type="button" id="tiles-more" onclick="toggleTilesExpanded()"
-      class="hidden shrink-0 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition whitespace-nowrap"></button>
+      class="hidden shrink-0 mt-1.5 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition whitespace-nowrap"></button>
   </div>
 </div>
 {% endif %}
@@ -933,7 +933,8 @@ function clearAllFilters(tableId) {
     btn.type = 'button';
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     btn.title = label + ' : ' + count + ' ligne(s)';
-    btn.className = 'inline-flex items-center gap-1.5 max-w-[16rem] px-2.5 py-1 rounded-lg border text-xs transition ' +
+    btn.className = 'inline-flex items-center gap-1.5 min-h-9 max-w-[16rem] px-2.5 py-1.5 rounded-lg border text-xs transition ' +
+      'focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400 ' +
       (active
         ? 'bg-blue-600 border-blue-600 text-white'
         : 'bg-white border-gray-200 hover:bg-gray-50 ' + (count ? 'text-gray-700' : 'text-gray-400'));
@@ -941,8 +942,8 @@ function clearAllFilters(tableId) {
     text.className = 'truncate' + (value === '__vide__' ? ' italic' : '');
     text.textContent = label;
     var badge = document.createElement('span');
-    badge.className = 'shrink-0 rounded-full px-1.5 text-[10px] font-semibold ' +
-      (active ? 'bg-white/25 text-white' : 'bg-gray-100 text-gray-500');
+    badge.className = 'shrink-0 rounded-full px-1.5 text-sm font-semibold tabular-nums ' +
+      (active ? 'bg-white/25 text-white' : 'bg-gray-100 text-gray-700');
     badge.textContent = String(count);
     btn.appendChild(text);
     btn.appendChild(badge);
@@ -967,28 +968,41 @@ function clearAllFilters(tableId) {
     if (sel && !items.some(function (it) { return it.value === sel; })) {
       items.unshift({ value: sel, label: sel === '__vide__' ? '(vide)' : sel, count: 0 });
     }
-    // Rangée repliée : la vignette sélectionnée passe juste après « Tout » pour ne
-    // jamais être cachée (sinon un filtre serait actif sans qu'on le voie)
-    if (sel && !_expanded) {
-      var idx = items.findIndex(function (it) { return it.value === sel; });
-      if (idx > 0) items.unshift(items.splice(idx, 1)[0]);
-    }
+    // Ordre stable : cliquer sur une vignette la colore sans la déplacer
     list.innerHTML = '';
     list.appendChild(tileButton('Tout', data.total, '', !sel));
+    var selBtn = null;
     items.forEach(function (it) {
-      list.appendChild(tileButton(it.label, it.count, it.value, it.value === sel));
+      var b = tileButton(it.label, it.count, it.value, it.value === sel);
+      if (sel && it.value === sel) selBtn = b;
+      list.appendChild(b);
     });
 
-    // Une seule ligne repliée : on compte les vignettes passées à la ligne
-    list.classList.toggle('max-h-[30px]', !_expanded);
+    list.classList.toggle('max-h-9', !_expanded);
+    layout(selBtn, data);
+    // Tailwind (CDN) génère les styles des classes ajoutées en JS de façon différée :
+    // on remesure une fois ceux-ci appliqués, sinon le nombre de vignettes cachées est faux
+    requestAnimationFrame(function () { layout(selBtn, data); });
+  }
+
+  // Une seule ligne repliée : on compte les vignettes passées à la ligne
+  function layout(selBtn, data) {
+    var list = document.getElementById('tiles-list');
+    var more = document.getElementById('tiles-more');
+    if (!list || data !== _tilesData) return;
     var first = list.firstElementChild;
+    // Vignette sélectionnée cachée (passée à la ligne) : on la remonte juste après
+    // « Tout », sinon un filtre serait actif sans qu'on le voie
+    if (!_expanded && selBtn && first && selBtn.offsetTop > first.offsetTop) {
+      list.insertBefore(selBtn, first.nextSibling);
+    }
     var hidden = 0;
     if (first) {
       Array.prototype.forEach.call(list.children, function (el) {
         if (el.offsetTop > first.offsetTop) hidden++;
       });
     }
-    var wrapped = _expanded ? list.scrollHeight > 34 : hidden > 0;
+    var wrapped = hidden > 0;
     if (more) {
       more.classList.toggle('hidden', !wrapped && !data.more);
       if (_expanded) more.textContent = 'Réduire';
