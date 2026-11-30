@@ -1431,20 +1431,26 @@ function closeAlertsPanel() {
   // div de pagination OOB partagent le même e.detail.target.id côté réponse) — la restauration
   // doit donc pouvoir s'appliquer à chaque occurrence, initMainTable() étant lui-même rappelé
   // à chaque fois et pouvant re-provoquer le même blur.
+  // On ne mémorise que l'id du champ, PAS la position du curseur : l'utilisateur continue
+  // souvent à taper pendant que la requête est en vol. Une position relevée au départ de la
+  // requête serait périmée à l'arrivée de la réponse, et la lettre suivante s'insérerait avant
+  // la précédente (« Nom25 » devenait « Nom52 »). Un <input> qui perd le focus garde sa
+  // sélection : on relit donc la position courante juste avant de lui rendre le focus.
   var pendingFocusRestore = null;
   document.body.addEventListener('htmx:beforeRequest', function(e) {
     var active = document.activeElement;
     if (e.detail.elt === active && active && active.id &&
         (active.id === 'global-search' || active.id.indexOf('filter-') === 0)) {
-      pendingFocusRestore = { id: active.id, start: active.selectionStart, end: active.selectionEnd };
+      pendingFocusRestore = { id: active.id };
     }
   });
   function restorePendingFocus() {
     if (!pendingFocusRestore) return;
     var el = document.getElementById(pendingFocusRestore.id);
     if (el && document.activeElement !== el) {
+      var start = el.selectionStart, end = el.selectionEnd;
       el.focus({ preventScroll: true });
-      try { el.setSelectionRange(pendingFocusRestore.start, pendingFocusRestore.end); } catch (err) {}
+      try { el.setSelectionRange(start, end); } catch (err) {}
     }
   }
   document.body.addEventListener('htmx:afterSwap', function(e) {
