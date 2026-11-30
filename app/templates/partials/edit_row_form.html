@@ -1,11 +1,15 @@
+{% if not in_detail %}
 <span id="edit-row-modal-subtitle" hx-swap-oob="true" class="text-gray-400 font-normal">{{ row_label }}</span>
+{% endif %}
 <form
+  {% if in_detail %}id="detail-edit-form" data-row-id="{{ row.id }}" data-row-label="{{ row_label }}"{% endif %}
   hx-post="/tables/{{ table.id }}/rows/{{ row.id }}/edit"
   hx-target="#table-body"
   hx-swap="innerHTML"
   hx-include="#filters-zone, #global-search"
   class="space-y-3">
   <input type="hidden" name="page" value="{{ page | default(1) }}">
+  {% if in_detail %}<input type="hidden" name="in_detail" value="1">{% endif %}
 
   {% include "partials/row_fields.html" %}
 
@@ -14,10 +18,15 @@
       class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-5 py-1.5 rounded-lg transition">
       Enregistrer
     </button>
-    <button type="button" onclick="closeEditRowModal()"
+    <button type="button" onclick="{{ 'cancelDetailEdit()' if in_detail else 'closeEditRowModal()' }}"
       class="text-sm text-gray-500 hover:text-gray-700 px-4 py-1.5 rounded-lg hover:bg-gray-100 transition">
       Annuler
     </button>
+    {% if in_detail %}
+    <span class="hidden sm:inline self-center ml-auto text-xs text-gray-400">
+      <kbd class="font-sans">Ctrl+S</kbd> enregistrer · <kbd class="font-sans">Échap</kbd> annuler
+    </span>
+    {% endif %}
   </div>
 </form>
 

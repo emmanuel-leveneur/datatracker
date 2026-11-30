@@ -7,6 +7,10 @@
   #comment-panel.open { transform: translateX(0); }
   #comment-backdrop { opacity: 0; transition: opacity .28s ease; pointer-events: none; }
   #comment-backdrop.open { opacity: 1; pointer-events: auto; }
+  @keyframes detail-fade { from { opacity: 0; } to { opacity: 1; } }
+  #row-detail-modal-body.detail-fade { animation: detail-fade .15s ease-out; }
+  #row-detail-modal-body.detail-editable [data-col-id] dd { cursor: text; border-radius: .25rem; }
+  #row-detail-modal-body.detail-editable [data-col-id] dd:hover { background: #f8fafc; }
 </style>
 {% if lat_col and lon_col %}
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -100,13 +104,28 @@
   <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col pointer-events-auto">
     <div class="flex items-center justify-between px-6 py-4 border-b border-gray-100 shrink-0">
       <h2 class="font-semibold text-gray-800 flex items-center gap-2 text-sm">
-        <i data-lucide="file-text" class="w-4 h-4 text-gray-400"></i>
-        Fiche détail
+        <span id="detail-title-view" class="flex items-center gap-2">
+          <i data-lucide="file-text" class="w-4 h-4 text-gray-400"></i>
+          Fiche détail
+        </span>
+        <span id="detail-title-edit" class="hidden flex items-center gap-2">
+          <i data-lucide="pencil" class="w-4 h-4 text-blue-500"></i>
+          Modifier la ligne <span id="detail-title-row" class="text-gray-400 font-normal"></span>
+        </span>
+        <span id="detail-saved" class="hidden items-center gap-1 text-xs font-medium text-emerald-600 bg-emerald-50 rounded-full px-2 py-0.5 transition-opacity duration-500">
+          <i data-lucide="check" class="w-3 h-3"></i> Enregistré
+        </span>
       </h2>
       <div class="flex items-center gap-1">
+        {% if can_write %}
+        <button id="detail-edit-btn" onclick="enterDetailEdit()" title="Modifier (E, ou double-clic sur un champ)"
+          class="text-gray-400 hover:text-blue-600 p-1.5 rounded-lg hover:bg-blue-50 transition">
+          <i data-lucide="pencil" class="w-4 h-4"></i>
+        </button>
+        {% endif %}
         <button onclick="openShareRowModal()" title="Partager par email"
           class="text-gray-400 hover:text-emerald-600 p-1.5 rounded-lg hover:bg-emerald-50 transition">
-          <i data-lucide="plus" class="w-4 h-4"></i>
+          <i data-lucide="send" class="w-4 h-4"></i>
         </button>
         <button onclick="closeDetailModal()"
           class="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition">
@@ -1639,17 +1658,25 @@ function openDetailModal() {
   document.getElementById('row-detail-modal').classList.remove('hidden');
 }
 function closeDetailModal() {
+  if (window.detailEditIsDirty && detailEditIsDirty() &&
+      !confirm('Abandonner les modifications non enregistrées ?')) return;
+  // Ne pas laisser un formulaire d'édition caché dans la page après fermeture
+  if (document.getElementById('detail-edit-form')) {
+    document.getElementById('row-detail-modal-body').innerHTML = '';
+    if (window.resetDetailEdit) resetDetailEdit();
+  }
   document.getElementById('row-detail-backdrop').classList.add('hidden');
   document.getElementById('row-detail-modal').classList.add('hidden');
 }
 document.body.addEventListener('htmx:afterSwap', function(e) {
   if (e.detail.target && e.detail.target.id === 'row-detail-modal-body') {
     openDetailModal();
-    // Repère la ligne affichée (depuis l'URL de la requête) pour le bouton "+" de
-    // partage dans l'en-tête de la fiche, qui n'a pas le row.id dans son propre markup.
+    // Repère la ligne affichée (depuis l'URL de la requête) pour les boutons partage
+    // et crayon de l'en-tête de la fiche, qui n'a pas le row.id dans son propre markup.
     var m = e.detail.xhr && e.detail.xhr.responseURL &&
-      e.detail.xhr.responseURL.match(/\/rows\/(\d+)\/detail/);
+      e.detail.xhr.responseURL.match(/\/rows\/(\d+)\/(?:detail|edit)/);
     window.currentDetailRowId = m ? m[1] : null;
+    if (typeof syncDetailMode === 'function') syncDetailMode();
     lucide.createIcons();
   }
 });
@@ -1873,6 +1900,124 @@ document.body.addEventListener('htmx:afterSwap', function(e) {
   }
 });
 document.body.addEventListener('closeEditRowModal', closeEditRowModal);
+
+// ── Fiche détail modifiable : consultation ⇄ modification dans la même fenêtre ──
+// Le formulaire d'édition (edit_row_form.html, ?in_detail=1) remplace le contenu de la
+// fiche ; après enregistrement, la fiche est rechargée avec les nouvelles valeurs.
+var _detailEditSnapshot = null;
+
+function _detailFormState(form) {
+  return new URLSearchParams(new FormData(form)).toString();
+}
+window.resetDetailEdit = function () { _detailEditSnapshot = null; window._detailFocusCol = null; };
+window.detailEditIsDirty = function () {
+  var form = document.getElementById('detail-edit-form');
+  return !!(form && _detailEditSnapshot !== null && _detailFormState(form) !== _detailEditSnapshot);
+};
+
+function _loadDetail(id, suffix) {
+  htmx.ajax('GET', '/tables/{{ table.id }}/rows/' + id + suffix, {
+    target: '#row-detail-modal-body', swap: 'innerHTML'
+  });
+}
+
+function enterDetailEdit(focusColId) {
+  var id = window.currentDetailRowId;
+  if (!id || document.getElementById('detail-edit-form')) return;
+  window._detailFocusCol = focusColId || null;
+  // Page courante du tableau : la réponse d'enregistrement réaffiche cette page
+  var pag = document.getElementById('table-pagination');
+  var page = (pag && pag.getAttribute('data-page')) || 1;
+  _loadDetail(id, '/edit?in_detail=1&page=' + encodeURIComponent(page));
+}
+
+function cancelDetailEdit() {
+  var id = window.currentDetailRowId;
+  if (!id) return;
+  if (detailEditIsDirty() && !confirm('Abandonner les modifications non enregistrées ?')) return;
+  _detailEditSnapshot = null;
+  _loadDetail(id, '/detail');
+}
+
+// Met l'en-tête et le contenu en accord avec le mode affiché (appelé après chaque swap)
+function syncDetailMode() {
+  var body = document.getElementById('row-detail-modal-body');
+  var form = document.getElementById('detail-edit-form');
+  var editing = !!form;
+  document.getElementById('detail-title-view').classList.toggle('hidden', editing);
+  document.getElementById('detail-title-edit').classList.toggle('hidden', !editing);
+  var btn = document.getElementById('detail-edit-btn');
+  if (btn) btn.classList.toggle('hidden', editing);
+  var label = form && form.getAttribute('data-row-label');
+  document.getElementById('detail-title-row').textContent =
+    label || (window.currentDetailRowId ? '#' + window.currentDetailRowId : '');
+  body.classList.toggle('detail-editable', !editing);
+  body.classList.remove('detail-fade'); void body.offsetWidth; body.classList.add('detail-fade');
+  if (editing) {
+    // Après une erreur de validation, l'état de référence reste celui de l'ouverture
+    if (_detailEditSnapshot === null) _detailEditSnapshot = _detailFormState(form);
+    var col = window._detailFocusCol;
+    window._detailFocusCol = null;
+    var target = null;
+    if (col) {
+      var wrap = form.querySelector('[name="col_' + col + '"]');
+      if (wrap && wrap.type === 'hidden') wrap = wrap.parentElement.querySelector('.relation-text-input');
+      target = wrap;
+    }
+    // Erreur de validation : curseur sur le premier champ en erreur
+    var err = !target && form.querySelector('.text-red-600');
+    if (err) target = err.parentElement.querySelector('input:not([type=hidden]):not([disabled]), select, textarea');
+    if (!target) target = form.querySelector('input:not([type=hidden]):not([disabled]), select, textarea');
+    if (target) {
+      target.focus();
+      if (target.select && /^(text|email|number)$/.test(target.type)) target.select();
+    }
+  } else {
+    _detailEditSnapshot = null;
+  }
+}
+
+// Enregistrement réussi : retour à la fiche, mise à jour visible
+document.body.addEventListener('detailRowSaved', function (e) {
+  _detailEditSnapshot = null;
+  var id = (e.detail && e.detail.rowId) || window.currentDetailRowId;
+  _loadDetail(id, '/detail');
+  var badge = document.getElementById('detail-saved');
+  badge.classList.remove('hidden', 'opacity-0'); badge.classList.add('inline-flex');
+  clearTimeout(window._detailSavedTimer);
+  window._detailSavedTimer = setTimeout(function () {
+    badge.classList.add('opacity-0');
+    setTimeout(function () { badge.classList.add('hidden'); badge.classList.remove('inline-flex'); }, 500);
+  }, 1800);
+});
+
+// Double-clic sur une valeur : modification avec le curseur dans ce champ
+document.getElementById('row-detail-modal-body').addEventListener('dblclick', function (e) {
+  if (document.getElementById('detail-edit-form')) return;
+  var field = e.target.closest('[data-col-id]');
+  if (!field || e.target.closest('a')) return;
+  if (window.getSelection) window.getSelection().removeAllRanges();
+  enterDetailEdit(field.getAttribute('data-col-id'));
+});
+
+// Raccourcis : E pour modifier, Ctrl+S / Ctrl+Entrée pour enregistrer
+document.addEventListener('keydown', function (e) {
+  var modal = document.getElementById('row-detail-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  if (!document.getElementById('share-row-modal').classList.contains('hidden')) return;
+  var form = document.getElementById('detail-edit-form');
+  if (form && (e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S' || e.key === 'Enter')) {
+    e.preventDefault();
+    form.requestSubmit();
+    return;
+  }
+  if (!form && (e.key === 'e' || e.key === 'E') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    var t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    e.preventDefault();
+    enterDetailEdit();
+  }
+});
 {% endif %}
 
 // ── Panneau commentaires ───────────────────────────────────────────────────
@@ -1918,6 +2063,11 @@ document.addEventListener('keydown', function(e) {
   }
   if (!document.getElementById('pdf-preview').classList.contains('hidden')) {
     closePdfPreview(); return;
+  }
+  if (document.getElementById('detail-edit-form') &&
+      !document.getElementById('row-detail-modal').classList.contains('hidden') &&
+      document.getElementById('share-row-modal').classList.contains('hidden')) {
+    cancelDetailEdit(); return;
   }
   closeCommentPanel(); closeHistoryModal(); closeSyncModal(); closeDetailModal();
   if (typeof closeEditRowModal === 'function') closeEditRowModal();

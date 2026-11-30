@@ -1,6 +1,7 @@
 {# Grille de champs partagée entre le formulaire d'ajout (inline) et d'édition (modal).
    Attend : table, columns, col_readonly, cells, errors (optionnel), relation_options. #}
-<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+{# Dans la fiche détail (fenêtre plus étroite), 2 colonnes au maximum #}
+<div class="grid grid-cols-1 sm:grid-cols-2 {{ '' if in_detail else 'lg:grid-cols-3' }} gap-3">
   {% for col in columns %}
   <div>
     <label class="block text-xs font-medium text-gray-600 mb-1">

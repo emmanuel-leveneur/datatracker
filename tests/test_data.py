@@ -1,5 +1,6 @@
 """Tests : CRUD des lignes, import CSV, enforcement des permissions d'écriture."""
 import io
+import json
 import pytest
 from fastapi.testclient import TestClient
 
@@ -120,6 +121,116 @@ def test_edit_row_unique_violation_retargets_modal_body(admin_client, db, admin_
     assert resp.headers.get("HX-Retarget") == "#edit-row-modal-body"
     db.expire_all()
     assert db.query(CellValue).filter_by(row_id=row2.id, column_id=col.id).first().value == "B"
+
+
+# ── Fiche détail modifiable (formulaire chargé dans la fiche, ?in_detail=1) ──
+
+def _row_with_value(db, table, col, user, value):
+    row = TableRow(table_id=table.id, created_by_id=user.id)
+    db.add(row)
+    db.flush()
+    db.add(CellValue(row_id=row.id, column_id=col.id, value=value))
+    db.commit()
+    return row
+
+
+def test_edit_form_in_detail_mode(admin_client, db, admin_user):
+    """En mode fiche : formulaire identifiable, champ caché in_detail, Annuler revient à la fiche."""
+    table, cols = make_table(db, admin_user, columns=[("Nom", ColumnType.TEXT)])
+    row = _row_with_value(db, table, cols[0], admin_user, "Alice")
+
+    html = admin_client.get(f"/tables/{table.id}/rows/{row.id}/edit?in_detail=1").text
+
+    assert 'id="detail-edit-form"' in html
+    assert 'name="in_detail" value="1"' in html
+    assert "cancelDetailEdit()" in html
+    assert "edit-row-modal-subtitle" not in html   # pas de mise à jour de la modale d'édition
+
+
+def test_edit_form_in_detail_keeps_page_and_label(admin_client, db, admin_user):
+    """Le formulaire de la fiche conserve la page du tableau et porte le libellé de la ligne."""
+    table, cols = make_table(db, admin_user, columns=[("Nom", ColumnType.TEXT)])
+    row = _row_with_value(db, table, cols[0], admin_user, "Alice")
+
+    html = admin_client.get(f"/tables/{table.id}/rows/{row.id}/edit?in_detail=1&page=3").text
+
+    assert 'name="page" value="3"' in html
+    assert f'data-row-label="#{row.id} — Alice"' in html
+
+
+def test_pagination_exposes_current_page(admin_client, db, admin_user):
+    table, cols = make_table(db, admin_user, columns=[("Nom", ColumnType.TEXT)])
+    _row_with_value(db, table, cols[0], admin_user, "Alice")
+
+    html = admin_client.get(f"/tables/{table.id}/rows", headers={"HX-Request": "true"}).text
+
+    assert 'data-page="1"' in html
+
+
+def test_edit_form_modal_mode_unchanged(admin_client, db, admin_user):
+    table, cols = make_table(db, admin_user, columns=[("Nom", ColumnType.TEXT)])
+    row = _row_with_value(db, table, cols[0], admin_user, "Alice")
+
+    html = admin_client.get(f"/tables/{table.id}/rows/{row.id}/edit").text
+
+    assert 'id="detail-edit-form"' not in html
+    assert 'name="in_detail"' not in html
+    assert "closeEditRowModal()" in html
+
+
+def test_edit_row_in_detail_success_triggers_detail_reload(admin_client, db, admin_user):
+    table, cols = make_table(db, admin_user, columns=[("Nom", ColumnType.TEXT)])
+    row = _row_with_value(db, table, cols[0], admin_user, "Avant")
+
+    resp = admin_client.post(
+        f"/tables/{table.id}/rows/{row.id}/edit",
+        data={f"col_{cols[0].id}": "Après", "in_detail": "1"},
+        headers={"HX-Request": "true"},
+    )
+
+    assert resp.status_code == 200
+    assert json.loads(resp.headers["HX-Trigger"]) == {"detailRowSaved": {"rowId": row.id}}
+    db.expire_all()
+    assert db.query(CellValue).filter_by(row_id=row.id, column_id=cols[0].id).first().value == "Après"
+
+
+def test_edit_row_in_detail_unique_violation_retargets_detail_body(admin_client, db, admin_user):
+    table, cols = make_table(db, admin_user, columns=[("Code", ColumnType.TEXT)])
+    cols[0].is_unique = True
+    db.commit()
+    _row_with_value(db, table, cols[0], admin_user, "A")
+    row2 = _row_with_value(db, table, cols[0], admin_user, "B")
+
+    resp = admin_client.post(
+        f"/tables/{table.id}/rows/{row2.id}/edit",
+        data={f"col_{cols[0].id}": "A", "in_detail": "1"},
+        headers={"HX-Request": "true"},
+    )
+
+    assert resp.headers.get("HX-Retarget") == "#row-detail-modal-body"
+    assert 'id="detail-edit-form"' in resp.text
+    assert 'name="in_detail" value="1"' in resp.text
+
+
+def test_edit_form_in_detail_forbidden_without_write(user_client, db, admin_user, regular_user):
+    table, cols = make_table(db, admin_user, columns=[("Nom", ColumnType.TEXT)])
+    db.add(TablePermission(table_id=table.id, user_id=regular_user.id, level=PermissionLevel.READ))
+    db.commit()
+    row = _row_with_value(db, table, cols[0], admin_user, "Alice")
+
+    resp = user_client.get(f"/tables/{table.id}/rows/{row.id}/edit?in_detail=1")
+
+    assert resp.status_code == 403
+
+
+def test_detail_fields_carry_column_id(admin_client, db, admin_user):
+    """Le double-clic sur une valeur de la fiche repère la colonne via data-col-id."""
+    table, cols = make_table(db, admin_user, columns=[("Nom", ColumnType.TEXT)])
+    row = _row_with_value(db, table, cols[0], admin_user, "Alice")
+
+    html = admin_client.get(f"/tables/{table.id}/rows/{row.id}/detail").text
+
+    assert f'data-col-id="{cols[0].id}"' in html
 
 
 def test_edit_row_readonly_column_not_overwritten(user_client, db, admin_user, regular_user):

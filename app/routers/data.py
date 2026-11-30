@@ -718,6 +718,7 @@ def edit_row_form(
     table_id: int,
     row_id: int,
     page: int = Query(1, ge=1),
+    in_detail: int = Query(0),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -743,6 +744,7 @@ def edit_row_form(
             "row": row,
             "cells": cells,
             "page": page,
+            "in_detail": bool(in_detail),
             "relation_options": _get_relation_options(db, visible_cols),
             "row_label": _row_summary_label(row, visible_cols, cells),
         },
@@ -767,6 +769,8 @@ async def update_row(
         raise HTTPException(status_code=404)
 
     form = await request.form()
+    # Formulaire affiché dans la fiche détail (mode modification) plutôt que dans la modale d'édition
+    in_detail = form.get("in_detail") == "1"
     visible_cols = get_visible_columns(table, user, db)
     col_readonly = {col.id: is_column_readonly(col, user, db) for col in visible_cols}
     existing_cells = {cv.column_id: cv for cv in row.cell_values}
@@ -802,11 +806,12 @@ async def update_row(
                 "cells": cells,
                 "errors": unique_errors,
                 "page": form.get("page", 1),
+                "in_detail": in_detail,
                 "relation_options": _get_relation_options(db, visible_cols),
                 "row_label": _row_summary_label(row, visible_cols, cells),
             },
         )
-        resp.headers["HX-Retarget"] = "#edit-row-modal-body"
+        resp.headers["HX-Retarget"] = "#row-detail-modal-body" if in_detail else "#edit-row-modal-body"
         resp.headers["HX-Reswap"] = "innerHTML"
         return resp
 
@@ -845,7 +850,11 @@ async def update_row(
             _rows_template_ctx(db, table, user, page=page, q=q, col_filters=col_filters, page_size=page_size,
                               tile=str(form.get("tile", ""))),
         )
-        resp.headers["HX-Trigger"] = "closeEditRowModal"
+        if in_detail:
+            # La fiche détail se recharge elle-même (retour en consultation)
+            resp.headers["HX-Trigger"] = json.dumps({"detailRowSaved": {"rowId": row.id}})
+        else:
+            resp.headers["HX-Trigger"] = "closeEditRowModal"
         return resp
     return RedirectResponse(url=f"/tables/{table_id}", status_code=status.HTTP_303_SEE_OTHER)
 
