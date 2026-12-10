@@ -1,8 +1,10 @@
 import json
+from pathlib import Path
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from app.database import create_tables
 from app.scheduler import start_scheduler, stop_scheduler
@@ -37,11 +39,27 @@ def _dt_reunion(dt: datetime | None, fmt: str = "%d/%m/%Y %H:%M") -> str:
 
 from app.config import settings as _settings
 
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
+
+
+def _static_version() -> str:
+    """Empreinte des fichiers statiques : change à chaque déploiement modifiant un fichier,
+    ce qui force les navigateurs à recharger le JS (`?v=` dans les templates)."""
+    mtimes = [f.stat().st_mtime for f in _STATIC_DIR.rglob("*") if f.is_file()]
+    return str(int(max(mtimes, default=0)))
+
+
+_TEMPLATE_GLOBALS = {
+    "org_name": _settings.ORG_NAME,
+    "dpo_email": _settings.DPO_EMAIL,
+    "static_version": _static_version(),
+}
+
 templates = Jinja2Templates(directory="app/templates")
 templates.env.filters["from_json"] = json.loads
 templates.env.filters["dt_reunion"] = _dt_reunion
-templates.env.globals["org_name"] = _settings.ORG_NAME
-templates.env.globals["dpo_email"] = _settings.DPO_EMAIL
+templates.env.globals.update(_TEMPLATE_GLOBALS)
 
 app.include_router(auth.router)
 app.include_router(tables.router)
@@ -67,8 +85,7 @@ _router_modules = [
 for _mod in _router_modules:
     if hasattr(_mod, "templates"):
         _mod.templates.env.filters["dt_reunion"] = _dt_reunion
-        _mod.templates.env.globals["org_name"] = _settings.ORG_NAME
-        _mod.templates.env.globals["dpo_email"] = _settings.DPO_EMAIL
+        _mod.templates.env.globals.update(_TEMPLATE_GLOBALS)
 
 
 @app.get("/")
