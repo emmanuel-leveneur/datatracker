@@ -14,6 +14,7 @@
 </style>
 {% if lat_col and lon_col %}
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="/static/css/map_overlays.css?v={{ static_version }}" />
 <style>
 .halo-marker {
   display: block;
@@ -507,8 +508,15 @@
           <i data-lucide="eye" class="w-3.5 h-3.5"></i>
         </button>
       </div>
-      <button type="button" onclick="toggleFilterPanel('map-filter-panel', 'map-filter-toggle-icon')"
+      <button type="button" id="map-overlays-toggle" aria-pressed="false"
+        title="Afficher les parcs, réserves et autres zones protégées sur la carte"
         class="ml-auto flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-gray-600 hover:text-gray-800 border border-gray-200 rounded-lg hover:bg-gray-50 transition">
+        <i data-lucide="trees" class="w-3.5 h-3.5"></i>
+        Zones protégées
+        <span data-overlay-count class="hidden bg-emerald-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none"></span>
+      </button>
+      <button type="button" onclick="toggleFilterPanel('map-filter-panel', 'map-filter-toggle-icon')"
+        class="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-gray-600 hover:text-gray-800 border border-gray-200 rounded-lg hover:bg-gray-50 transition">
         <i data-lucide="filter" class="w-3.5 h-3.5"></i>
         Filtres
         <span id="map-filter-badge" class="hidden bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none"></span>
@@ -2094,6 +2102,7 @@ document.addEventListener('click', function(e) {
 {% if (lat_col and lon_col) or date_cols %}
 {% if lat_col and lon_col %}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/js/map_overlays.js?v={{ static_version }}"></script>
 {% endif %}
 <script>
 (function () {
@@ -2294,12 +2303,20 @@ document.addEventListener('click', function(e) {
         attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors'
       });
       _map = L.map('leaflet-map', { layers: [osm] });
-      L.control.layers({
+      var layersControl = L.control.layers({
         'Orthophoto (IGN)': ignOrtho,
         'Plan IGN': ignPlan,
         'OpenStreetMap': osm
       }).addTo(_map);
       _markersLayer = L.layerGroup().addTo(_map);
+
+      // Zones protégées INPN/OFB (GeoJSON locaux) : sélecteur, légende, mémorisation
+      if (window.DTMapOverlays) {
+        DTMapOverlays.attach(_map, layersControl, {
+          version: '{{ static_version }}',
+          toggleButton: document.getElementById('map-overlays-toggle')
+        });
+      }
 
       // Inputs de la barre de filtres carte → rechargement live
       var bar = document.getElementById('map-filter-bar');

@@ -336,3 +336,54 @@ def test_geojson_forbidden_without_access(user_client, db, admin_user):
     resp = user_client.get(f"/tables/{table.id}/geojson")
 
     assert resp.status_code == 403
+
+
+# ── Carte : couches « Zones protégées » ───────────────────────────────────────
+
+def test_map_page_loads_protected_areas_overlays(admin_client, db, admin_user):
+    table, _ = _make_geo_table(db, admin_user)
+
+    resp = admin_client.get(f"/tables/{table.id}")
+
+    assert resp.status_code == 200
+    assert "/static/js/map_overlays.js?v=" in resp.text
+    assert "/static/css/map_overlays.css?v=" in resp.text
+    assert 'id="map-overlays-toggle"' in resp.text
+
+
+def test_page_without_geo_columns_does_not_load_overlays(admin_client, db, admin_user):
+    table, _ = make_table(db, admin_user, name="SansGeo", columns=[("Nom", ColumnType.TEXT)])
+
+    resp = admin_client.get(f"/tables/{table.id}")
+
+    assert resp.status_code == 200
+    assert "map_overlays.js" not in resp.text
+
+
+def test_overlays_static_files_are_served(client):
+    js = client.get("/static/js/map_overlays.js")
+    css = client.get("/static/css/map_overlays.css")
+
+    assert js.status_code == 200
+    assert "DTMapOverlays" in js.text
+    assert css.status_code == 200
+
+
+def test_overlays_geojson_files_match_config():
+    """Chaque couche de OVERLAYS pointe vers un GeoJSON versionné, non vide, en WGS84."""
+    import json
+    import re
+    from pathlib import Path
+    static = Path(__file__).resolve().parent.parent / "app" / "static"
+    js = (static / "js" / "map_overlays.js").read_text(encoding="utf-8")
+    files = set(re.findall(r"file: '([a-z0-9_]+)'", js))
+    assert files, "aucune couche trouvée dans OVERLAYS"
+    for name in files:
+        data = json.loads((static / "geo" / "inpn" / f"{name}.geojson").read_text(encoding="utf-8"))
+        assert data["type"] == "FeatureCollection" and data["features"], name
+        assert re.match(r"^\d{4}-\d{2}-\d{2}$", data["extracted_at"]), name
+        coords = data["features"][0]["geometry"]["coordinates"]
+        while isinstance(coords[0], list):
+            coords = coords[0]
+        lon, lat = coords
+        assert 54 < lon < 57 and -22.5 < lat < -19.5, f"{name} : hors de La Réunion"
