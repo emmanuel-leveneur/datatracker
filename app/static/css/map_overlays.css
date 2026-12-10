@@ -1,0 +1,118 @@
+/* Couches « Zones protégées » de la carte (voir static/js/map_overlays.js) */
+
+.dt-ov-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, .15);
+  vertical-align: -2px;
+  flex-shrink: 0;
+}
+
+/* Sélecteur de couches Leaflet */
+.dt-ov-heading {
+  margin: 2px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+
+/* Légende des couches actives */
+.dt-ov-legend {
+  width: 260px;
+  max-height: 55vh;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .12);
+  font-size: 12px;
+  color: #374151;
+}
+.dt-ov-legend-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 10px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  color: #1f2937;
+  text-align: left;
+}
+.dt-ov-legend-header:hover { background: #f9fafb; }
+.dt-ov-legend-chevron { color: #9ca3af; }
+.dt-ov-legend-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px;
+}
+.dt-ov-item {
+  padding: 6px 0;
+  border-top: 1px solid #f3f4f6;
+}
+.dt-ov-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.dt-ov-label { flex: 1; line-height: 1.3; }
+.dt-ov-remove {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #9ca3af;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dt-ov-remove:hover { background: #f3f4f6; color: #374151; }
+.dt-ov-opacity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0 18px;
+  font-size: 11px;
+  color: #6b7280;
+}
+.dt-ov-opacity input { flex: 1; min-width: 0; accent-color: #2563eb; }
+.dt-ov-status {
+  margin: 4px 0 0 18px;
+  font-size: 11px;
+  color: #6b7280;
+}
+.dt-ov-error {
+  margin: 4px 0 0 18px;
+  font-size: 11px;
+  color: #b45309;
+}
+.dt-ov-disclaimer {
+  margin: 0;
+  padding: 8px 10px;
+  border-top: 1px solid #f3f4f6;
+  background: #fffbeb;
+  border-radius: 0 0 10px 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #92400e;
+}
+.dt-ov-date {
+  display: block;
+  margin-top: 2px;
+  color: #a16207;
+}
+
+/* Infobulle au clic sur une zone */
+.dt-ov-popup { font-size: 12px; line-height: 1.4; min-width: 160px; }
+.dt-ov-popup strong { display: block; color: #1f2937; }
+.dt-ov-popup-layer { color: #6b7280; }
+.dt-ov-popup a { display: inline-block; margin-top: 4px; color: #2563eb; }
