@@ -566,6 +566,37 @@ Disponible automatiquement dès qu'une table possède au moins une colonne `lati
 - **Info-bulle** : clic sur un marqueur → affiche toutes les valeurs de la ligne
 - **Filtrage** : les filtres actifs sur le tableau DataTables s'appliquent à la carte
 - **Export GeoJSON** : `GET /tables/{id}/geojson` retourne les données filtrées au format GeoJSON standard (Feature Collection avec geometry Point)
+- **Zones protégées (INPN / OFB)** : couches en superposition à partir de GeoJSON locaux, affichage seul (voir ci-dessous)
+
+### Couches « Zones protégées »
+
+Le bouton **Zones protégées** de la barre de la carte ouvre le sélecteur de couches Leaflet : sous les fonds de carte, la rubrique « Zones protégées et inventaires » liste les espaces protégés et inventaires de La Réunion (cœur et aire d'adhésion du parc national, réserves, APPB, Conservatoire du littoral, UNESCO, ZNIEFF terrestres et marines). Toutes sont désactivées par défaut.
+
+Dès qu'une couche est active, un encadré en bas à droite affiche sa couleur, un curseur d'opacité, une croix pour la masquer, la mention « Données indicatives (INPN/OFB) – à confirmer auprès du Parc national ou de la DEAL pour toute démarche réglementaire. » et la date d'extraction des données. Un clic sur une zone affiche son nom et un lien vers sa fiche INPN. Les couches actives et leur opacité sont mémorisées dans le navigateur (`localStorage`, clé `dt_map_overlays`).
+
+- **Données locales** : `app/static/geo/inpn/*.geojson`, versionnés dans le dépôt. La carte n'appelle aucun service externe pour ces couches ; chaque fichier n'est téléchargé qu'à la première activation de sa couche.
+- **Code** : `app/static/js/map_overlays.js` (+ `app/static/css/map_overlays.css`), branché dans `initMap()` de `tables/detail.html` par `DTMapOverlays.attach(map, layersControl, {...})` ; un second appel sur la même carte ne crée rien en double.
+- Les zones sont dessinées en canvas dans un pane dédié (`dtProtectedAreas`, z-index 350) : au-dessus des fonds de carte, sous les marqueurs.
+
+#### Actualiser les données
+
+```bash
+python scripts/import_zones_protegees.py
+```
+
+Le script interroge le WFS INPN/OFB (`http://ws.carmencarto.fr/WMS/119/reu_inpn`, environ 1 min 30), reprojette en WGS84, simplifie les contours (2 m par défaut, `--tolerance` pour changer), répare les accents mal encodés par le service et réécrit les fichiers de `app/static/geo/inpn/`. Une couche en échec garde son fichier précédent. Vérifier le résultat sur la carte, puis committer les fichiers modifiés.
+
+#### Ajouter une couche
+
+1. Trouver le nom de la couche dans le GetCapabilities du service :
+   `http://ws.carmencarto.fr/WMS/119/reu_inpn?SERVICE=WFS&REQUEST=GetCapabilities` (balise `<Name>`).
+2. L'ajouter au dictionnaire `LAYERS` de `scripts/import_zones_protegees.py` (nom WFS → nom du fichier), lancer le script et committer le nouveau GeoJSON.
+3. Ajouter une entrée au tableau `OVERLAYS` de `app/static/js/map_overlays.js` :
+   ```js
+   { id: 'mon_id', label: 'Libellé affiché', file: 'nom_du_fichier',
+     opacity: 0.4, color: '#2e7d32', visible: false },
+   ```
+   `id` doit rester stable (il sert à la mémorisation) ; `filter` (optionnel, ex. `{ zone: 'coeur' }`) ne garde que les zones dont les propriétés ont ces valeurs. L'ordre du tableau est celui du sélecteur. Le test `test_overlays_geojson_files_match_config` vérifie que chaque `file` existe.
 
 ---
 
@@ -646,6 +677,11 @@ datatracker/
 │       ├── admin.py         # /admin/users · /admin/users/{id}/permissions
 │       ├── logs.py          # /admin/logs — ACTION_LABELS, RESOURCE_LABELS
 │       └── tracabilite.py   # /tables/{id}/tracabilite
+│
+├── app/static/              # Fichiers statiques servis sous /static (?v= anti-cache)
+│   ├── js/map_overlays.js   # Couches « Zones protégées » de la carte (config OVERLAYS)
+│   ├── css/map_overlays.css
+│   └── geo/inpn/*.geojson   # Zones protégées INPN, produites par scripts/import_zones_protegees.py
 │
 ├── app/templates/
 │   ├── base.html            # Layout, navbar, CDN (Tailwind, HTMX, DataTables, Lucide)
