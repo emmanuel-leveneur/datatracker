@@ -637,6 +637,22 @@ Le script interroge le WFS INPN/OFB (`http://ws.carmencarto.fr/WMS/119/reu_inpn`
 - Colvis configuré avec callback `columnText` pour lire les titres depuis la première ligne du `<thead>` (contournement thead multi-lignes)
 - Filtres par colonne désactivés pour la colonne Actions (non exportable — classe `dt-no-export`)
 
+### Logos et icônes
+
+Fichiers dans `app/static/brand/`, extraits de la charte graphique (seuls ceux utilisés) :
+
+| Fichier | Utilisé dans |
+|---|---|
+| `logo-horizontal-fond-sombre.png` (h 128) | Barre de navigation (`base.html`) et en-tête bleu des emails : le carré de l'icône est du même bleu que la barre (`#1D4ED8`) |
+| `logo-horizontal.png` (h 128) | Rapport RGPD imprimable, email de réinitialisation du mot de passe (fond blanc) |
+| `logo-vertical.png` (h 512, affiché à 96 px) | Pages d'authentification (`partials/auth_logo.html`) |
+| `icone-128.png` | Pages d'erreur 403 / 404 |
+| `favicon.ico` (16, 32, 48), `favicon-32.png`, `apple-touch-icon.png` (180, opaque) | Onglet et écran d'accueil iOS (`partials/favicons.html`) ; `/favicon.ico` et `/apple-touch-icon.png` aussi servis à la racine |
+
+`favicon.ico` reprend l'icône « petite taille » (motif simplifié) en 16 et 32 px et l'icône complète en 48 px ; `apple-touch-icon.png` est l'icône 1024 px sur fond bleu plein, réduite à 180 px (iOS remplit la transparence en noir).
+
+Emails : les logos sont joints au message (`Content-ID`, `multipart/related`) par `_html_part()` dans `app/email_utils.py`, qui ne joint que ceux référencés par `cid:…` dans le HTML. Ils s'affichent sans accès à l'application et dans les `.eml` exportés. Un email de partage avec un titre personnalisé garde ce titre en texte, sans logo.
+
 ### Colonne Actions sticky
 
 La colonne Actions est fixée à droite (`position: sticky; right: 0`) avec une ombre gauche via pseudo-élément `::before` pour signaler le défilement horizontal.
@@ -699,6 +715,7 @@ datatracker/
 │   ├── css/map_overlays.css
 │   ├── js/column_help.js    # Bulle ⓘ des descriptions de colonnes + champ repliable des formulaires
 │   ├── css/column_help.css
+│   ├── brand/               # Logos et icônes (extraits de la charte, voir « Logos et icônes »)
 │   └── geo/inpn/*.geojson   # Zones protégées INPN, produites par scripts/import_zones_protegees.py
 │
 ├── app/templates/
