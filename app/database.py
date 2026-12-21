@@ -1,5 +1,6 @@
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.pool import QueuePool
 
 from app.config import settings
 
@@ -19,7 +20,14 @@ def _make_engine():
             conn.execute(f'PRAGMA key="{safe_key}"')
             return conn
 
-        return create_engine("sqlite://", creator=_creator)
+        # poolclass explicite : avec l'URL "sqlite://" (base en mémoire), SQLAlchemy choisirait
+        # SingletonThreadPool, qui ferme les connexions des autres threads au-delà de 5 threads,
+        # même en cours d'utilisation → segfault dans sqlcipher3 sous le pool de threads FastAPI.
+        # QueuePool prête chaque connexion à un seul thread à la fois. Ouvrir une connexion
+        # chiffrée coûte ~0,2 s (dérivation de clé du PRAGMA key) : on en garde 20 ouvertes,
+        # assez pour les requêtes simultanées courantes, sans les recréer à chaque pic.
+        return create_engine("sqlite://", creator=_creator, poolclass=QueuePool,
+                             pool_size=20, max_overflow=20)
 
     connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
     return create_engine(DATABASE_URL, connect_args=connect_args)
