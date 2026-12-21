@@ -3,7 +3,7 @@ from sqlalchemy import create_engine, text
 
 import app.database as database
 from app.models import (
-    COLUMN_DESCRIPTION_MAX_LENGTH, ActivityLog, ColumnType, DataTable,
+    COLUMN_DESCRIPTION_MAX_LENGTH, ActivityLog, ColumnType, DataTable, TableRow,
     clean_column_description,
 )
 from tests.helpers import make_table
@@ -119,4 +119,51 @@ def test_edit_table_without_descriptions_field_keeps_existing(admin_client: Test
     assert db.get(type(ref), ref.id).description == "Format : AAAA-NNN"
     log = db.query(ActivityLog).filter_by(action="edit_table", table_id=table.id).one()
     assert 'Description "' not in log.details
+
+
+def test_edit_form_prefills_and_opens_existing_description(admin_client: TestClient, db, admin_user):
+    table, _ = _table_with_described_column(db, admin_user)
+    html = admin_client.get(f"/tables/{table.id}/edit").text
+    assert 'value="Format : AAAA-NNN"' in html
+    assert html.count('name="col_descriptions"') == 3  # 2 colonnes + modèle JS
+    assert 'class="col-desc-field basis-full' in html          # décrite : dépliée
+    assert 'class="col-desc-field hidden basis-full' in html   # vide : repliée
+
+
+# ── Affichage ──────────────────────────────────────────────────────────────────
+
+def test_table_header_shows_help_icon_only_for_described_columns(admin_client: TestClient, db, admin_user):
+    table, _ = _table_with_described_column(db, admin_user)
+    html = admin_client.get(f"/tables/{table.id}").text
+    assert html.count('class="dt-col-help"') == 1
+    assert 'data-col-help="Format : AAAA-NNN"' in html
+    assert "/static/js/column_help.js" in html
+
+
+def test_description_is_html_escaped(admin_client: TestClient, db, admin_user):
+    table, _ = _table_with_described_column(db, admin_user, description='<script>alert(1)</script> "x"')
+    html = admin_client.get(f"/tables/{table.id}").text
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &#34;x&#34;" in html
+
+
+def test_row_forms_and_detail_show_description(admin_client: TestClient, db, admin_user):
+    table, _ = _table_with_described_column(db, admin_user)
+    row = TableRow(table_id=table.id, created_by_id=admin_user.id)
+    db.add(row)
+    db.commit()
+
+    edit_html = admin_client.get(f"/tables/{table.id}/rows/{row.id}/edit").text
+    assert 'class="dt-col-hint' in edit_html
+    assert "Format : AAAA-NNN" in edit_html
+
+    detail_html = admin_client.get(f"/tables/{table.id}/rows/{row.id}/detail").text
+    assert 'data-col-help="Format : AAAA-NNN"' in detail_html
+
+
+def test_static_help_assets_are_served(admin_client: TestClient):
+    assert admin_client.get("/static/js/column_help.js").status_code == 200
+    assert admin_client.get("/static/css/column_help.css").status_code == 200
+
+
 

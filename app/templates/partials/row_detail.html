@@ -7,6 +7,7 @@
   </div>
 
   {# Grille des champs #}
+  {% from "partials/col_help.html" import col_help %}
   <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4">
     {% for col in columns %}
     {% set val = cells.get(col.id, '') %}
@@ -32,8 +33,8 @@
     {% endif %}
 
     <div class="border-b border-gray-50 pb-3" data-col-id="{{ col.id }}">
-      <dt class="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1 truncate" title="{{ col.name }}">
-        {{ col.name }}
+      <dt class="flex items-center gap-1 text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1 min-w-0">
+        <span class="truncate" title="{{ col.name }}">{{ col.name }}</span>{{ col_help(col) }}
       </dt>
       <dd class="text-sm text-gray-800 break-words">
         {% if not val %}

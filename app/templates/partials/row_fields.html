@@ -3,13 +3,20 @@
 {# Dans la fiche détail (fenêtre plus étroite), 2 colonnes au maximum #}
 <div class="grid grid-cols-1 sm:grid-cols-2 {{ '' if in_detail else 'lg:grid-cols-3' }} gap-3">
   {% for col in columns %}
-  <div>
+  {# flex-col + grow : une aide sur 2 lignes ne décale pas le champ par rapport aux voisins #}
+  <div class="flex flex-col">
+    <div class="grow">
     <label class="block text-xs font-medium text-gray-600 mb-1">
       {{ col.name }}
       {% if col.required %}<span class="text-red-500">*</span>{% endif %}
       {% if col.is_unique %}<span class="text-violet-400 text-xs font-normal" title="Valeur unique requise">U</span>{% endif %}
       {% if col_readonly.get(col.id) %}<span class="text-gray-400">(lecture seule)</span>{% endif %}
     </label>
+    {% if col.description %}
+    {# Aide toujours visible pendant la saisie ; tronquée à 2 lignes, clic pour tout lire #}
+    <p class="dt-col-hint text-xs text-gray-400 -mt-0.5 mb-1 cursor-pointer" title="{{ col.description }}">{{ col.description }}</p>
+    {% endif %}
+    </div>
 
     {% if col_readonly.get(col.id) %}
       <input type="text" value="{{ cells.get(col.id, '') }}" disabled

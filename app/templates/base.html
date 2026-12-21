@@ -14,6 +14,9 @@
     // n'est alors jamais trouvé par le scan OOB. Cf. table_rows_response.html / table_pagination.html.
     htmx.config.useTemplateFragments = true;
   </script>
+  <!-- Descriptions de colonnes : bulle d'aide ⓘ et champ repliable des formulaires -->
+  <link rel="stylesheet" href="/static/css/column_help.css?v={{ static_version }}">
+  <script defer src="/static/js/column_help.js?v={{ static_version }}"></script>
   <!-- DataTables CSS -->
   <link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/jquery.dataTables.min.css">
   <link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.2/css/buttons.dataTables.min.css">

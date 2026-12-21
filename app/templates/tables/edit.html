@@ -137,12 +137,21 @@
         <input type="checkbox" name="col_personal_data" value="${idx}" class="rounded accent-amber-500" />
         Donnée personnelle
       </label>
+      <button type="button" class="col-desc-toggle text-xs text-gray-500 hover:text-blue-600 px-1"
+        onclick="toggleColumnDescription(this)" aria-expanded="false"
+        title="Texte d'aide affiché sous le champ lors de la saisie">+ Description</button>
       <button type="button" class="move-up-btn text-gray-400 hover:text-gray-600 disabled:opacity-20 disabled:cursor-not-allowed px-1"
         onclick="moveColumnRow(this, 'up')" title="Monter">▲</button>
       <button type="button" class="move-down-btn text-gray-400 hover:text-gray-600 disabled:opacity-20 disabled:cursor-not-allowed px-1"
         onclick="moveColumnRow(this, 'down')" title="Descendre">▼</button>
       <button type="button" onclick="this.closest('.col-row').remove(); renumberColumnRows();"
         class="text-red-400 hover:text-red-600 text-lg leading-none px-1" title="Supprimer">&times;</button>
+      <div class="col-desc-field hidden basis-full flex items-center gap-2">
+        <input type="text" name="col_descriptions" maxlength="250" value=""
+          placeholder="Aide affichée lors de la saisie (facultatif)" aria-label="Description de la colonne"
+          class="flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white" />
+        <span class="col-desc-counter text-xs text-gray-400 tabular-nums shrink-0"></span>
+      </div>
     `;
     container.appendChild(div);
     renumberColumnRows();
@@ -326,12 +335,21 @@
               {% if col.is_personal_data %}checked{% endif %} />
             Donnée personnelle
           </label>
+          <button type="button" class="col-desc-toggle text-xs text-gray-500 hover:text-blue-600 px-1"
+            onclick="toggleColumnDescription(this)" aria-expanded="false"
+            title="Texte d'aide affiché sous le champ lors de la saisie">+ Description</button>
           <button type="button" class="move-up-btn text-gray-400 hover:text-gray-600 disabled:opacity-20 disabled:cursor-not-allowed px-1"
             onclick="moveColumnRow(this, 'up')" title="Monter">▲</button>
           <button type="button" class="move-down-btn text-gray-400 hover:text-gray-600 disabled:opacity-20 disabled:cursor-not-allowed px-1"
             onclick="moveColumnRow(this, 'down')" title="Descendre">▼</button>
           <button type="button" onclick="this.closest('.col-row').remove(); renumberColumnRows();"
             class="text-red-400 hover:text-red-600 text-lg leading-none px-1" title="Supprimer">&times;</button>
+          <div class="col-desc-field {% if not col.description %}hidden {% endif %}basis-full flex items-center gap-2">
+            <input type="text" name="col_descriptions" maxlength="250" value="{{ col.description or '' }}"
+              placeholder="Aide affichée lors de la saisie (facultatif)" aria-label="Description de la colonne"
+              class="flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white" />
+            <span class="col-desc-counter text-xs text-gray-400 tabular-nums shrink-0"></span>
+          </div>
         </div>
         {% endfor %}
       </div>

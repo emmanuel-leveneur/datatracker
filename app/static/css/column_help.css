@@ -1,0 +1,66 @@
+/* Descriptions de colonnes : bouton ⓘ et bulle d'aide (voir js/column_help.js) */
+.dt-col-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: #9ca3af;              /* gray-400 */
+  vertical-align: -3px;
+  cursor: help;
+  flex-shrink: 0;
+}
+.dt-col-help:hover,
+.dt-col-help:focus-visible,
+.dt-col-help[aria-expanded="true"] {
+  color: #2563eb;              /* blue-600 */
+}
+.dt-col-help:focus-visible {
+  outline: 2px solid #93c5fd;  /* blue-300 */
+  outline-offset: 1px;
+}
+.dt-col-help svg {
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+}
+/* Zone tactile élargie sans changer la taille visuelle */
+@media (pointer: coarse) {
+  .dt-col-help { position: relative; }
+  .dt-col-help::after { content: ""; position: absolute; inset: -10px; }
+}
+
+.dt-col-help-tip {
+  position: fixed;
+  z-index: 10000;
+  max-width: 280px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #1f2937;         /* gray-800 */
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .15);
+  pointer-events: none;
+}
+.dt-col-help-tip[hidden] { display: none; }
+
+/* Aide sous le libellé des formulaires de saisie : 2 lignes, clic pour tout lire */
+.dt-col-hint {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.dt-col-hint.is-expanded { -webkit-line-clamp: unset; display: block; }
