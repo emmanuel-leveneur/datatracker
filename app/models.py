@@ -98,6 +98,14 @@ class DataTable(Base):
     )
 
 
+COLUMN_DESCRIPTION_MAX_LENGTH = 250
+
+
+def clean_column_description(value: str | None) -> str:
+    """Normalise une description de colonne : une seule ligne, espaces compactés, tronquée."""
+    return " ".join((value or "").split())[:COLUMN_DESCRIPTION_MAX_LENGTH]
+
+
 class TableColumn(Base):
     __tablename__ = "table_columns"
 
@@ -110,6 +118,8 @@ class TableColumn(Base):
     is_unique: Mapped[bool] = mapped_column(Boolean, default=False)
     is_personal_data: Mapped[bool] = mapped_column(Boolean, default=False)
     select_options: Mapped[str] = mapped_column(Text, default="")  # comma-separated
+    # Aide affichée à la saisie (texte brut, une ligne, COLUMN_DESCRIPTION_MAX_LENGTH max)
+    description: Mapped[str] = mapped_column(Text, default="")
     # Colonnes relation (type RELATION uniquement) — pas de FK pour survivre aux suppressions
     related_table_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     related_display_col_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)

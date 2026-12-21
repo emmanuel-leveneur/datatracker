@@ -13,6 +13,7 @@ from app.row_filters import TILE_EMPTY, EMPTY_VALUES, filter_rows_query, get_til
 from app.models import (
     ActivityLog, Alert, AlertNotification, CalendarBlock, CellValue, ColumnType, DataTable, SyncAuthType,
     TableColumn, TableFavorite, TableOwner, TablePermission, TableRow, TableSync, User, UserTablePref,
+    clean_column_description,
 )
 
 router = APIRouter(prefix="/tables", tags=["tables"])
@@ -139,6 +140,7 @@ def create_table(
     col_unique: list[str] = Form(default=[]),
     col_personal_data: list[str] = Form(default=[]),
     col_options: list[str] = Form(default=[]),
+    col_descriptions: list[str] = Form(default=[]),
     col_related_table_ids: list[str] = Form(default=[]),
     col_related_display_col_ids: list[str] = Form(default=[]),
     col_related_value_col_ids: list[str] = Form(default=[]),
@@ -160,6 +162,8 @@ def create_table(
         if not cname:
             continue
         options = col_options[i] if i < len(col_options) else ""
+        # Champ texte toujours soumis (même replié) : l'index reste aligné sur col_names
+        col_description = clean_column_description(col_descriptions[i] if i < len(col_descriptions) else "")
         rel_table_id = None
         rel_display_col_id = None
         rel_value_col_id = None
@@ -179,6 +183,7 @@ def create_table(
             is_unique=(str(i) in unique_set),
             is_personal_data=(str(i) in personal_data_set),
             select_options=options,
+            description=col_description,
             related_table_id=rel_table_id,
             related_display_col_id=rel_display_col_id,
             related_value_col_id=rel_value_col_id,
@@ -993,6 +998,7 @@ def edit_table(
     col_unique: list[str] = Form(default=[]),
     col_personal_data: list[str] = Form(default=[]),
     col_options: list[str] = Form(default=[]),
+    col_descriptions: list[str] = Form(default=[]),
     col_related_table_ids: list[str] = Form(default=[]),
     col_related_display_col_ids: list[str] = Form(default=[]),
     col_related_value_col_ids: list[str] = Form(default=[]),
@@ -1014,7 +1020,10 @@ def edit_table(
     # ── Capture de l'état avant modification ──────────────────────────────
     old_name = table.name
     old_description = table.description or ""
-    old_cols = {col.id: {"name": col.name, "type": col.col_type.value} for col in table.columns}
+    old_cols = {
+        col.id: {"name": col.name, "type": col.col_type.value, "description": col.description or ""}
+        for col in table.columns
+    }
 
     # ── Pré-validation : doublons sur les colonnes nouvellement marquées unique ──
     unique_set = set(col_unique)
@@ -1072,11 +1081,16 @@ def edit_table(
 
     required_set = set(col_required)
     personal_data_set = set(col_personal_data)
+    # Formulaire sans aucun champ description (client antérieur, appel direct) :
+    # ne pas effacer les descriptions existantes
+    descriptions_submitted = bool(col_descriptions)
     for i, (cid, cname, ctype) in enumerate(zip(col_ids, col_names, col_types)):  # noqa: B007
         cname = cname.strip()
         if not cname:
             continue
         options = col_options[i] if i < len(col_options) else ""
+        # Champ texte toujours soumis (même replié) : l'index reste aligné sur col_names
+        col_description = clean_column_description(col_descriptions[i] if i < len(col_descriptions) else "")
         rel_table_id = None
         rel_display_col_id = None
         rel_value_col_id = None
@@ -1097,6 +1111,8 @@ def edit_table(
                 col.is_unique = (str(i) in unique_set)
                 col.is_personal_data = (str(i) in personal_data_set)
                 col.select_options = options
+                if descriptions_submitted:
+                    col.description = col_description
                 col.related_table_id = rel_table_id
                 col.related_display_col_id = rel_display_col_id
                 col.related_value_col_id = rel_value_col_id
@@ -1110,6 +1126,7 @@ def edit_table(
                 is_unique=(str(i) in unique_set),
                 is_personal_data=(str(i) in personal_data_set),
                 select_options=options,
+                description=col_description,
                 related_table_id=rel_table_id,
                 related_display_col_id=rel_display_col_id,
                 related_value_col_id=rel_value_col_id,
@@ -1136,6 +1153,9 @@ def edit_table(
                     diff.append(f'Colonne : "{old["name"]}" → "{cname}"')
                 if old["type"] != ctype:
                     diff.append(f'Type "{cname}" : {old["type"]} → {ctype}')
+                new_desc = clean_column_description(col_descriptions[i] if i < len(col_descriptions) else "")
+                if descriptions_submitted and old["description"] != new_desc:
+                    diff.append(f'Description "{cname}" : "{old["description"]}" → "{new_desc}"')
         else:
             diff.append(f'Colonne ajoutée : "{cname}" ({ctype})')
 

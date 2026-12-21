@@ -85,6 +85,7 @@ def _run_migrations():
             ("related_value_col_id", "ALTER TABLE table_columns ADD COLUMN related_value_col_id INTEGER"),
             ("is_unique", "ALTER TABLE table_columns ADD COLUMN is_unique BOOLEAN DEFAULT 0"),
             ("is_personal_data", "ALTER TABLE table_columns ADD COLUMN is_personal_data BOOLEAN DEFAULT 0"),
+            ("description", "ALTER TABLE table_columns ADD COLUMN description TEXT DEFAULT ''"),
         ],
         "users": [
             ("is_email_verified", "ALTER TABLE users ADD COLUMN is_email_verified BOOLEAN DEFAULT 0"),
