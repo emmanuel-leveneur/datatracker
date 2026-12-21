@@ -8,12 +8,63 @@ import smtplib
 from datetime import date, datetime
 from email import encoders
 from email.mime.base import MIMEBase
+from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from functools import lru_cache
+from pathlib import Path
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+# ── Logos intégrés aux emails ──────────────────────────────────────────────────
+# Joints au message (Content-ID) plutôt que chargés depuis APP_URL : affichés sans
+# connexion à l'application, dans les .eml exportés, et non bloqués comme les images
+# distantes. Seuls les logos référencés par le HTML (cid:…) sont joints.
+_BRAND_DIR = Path(__file__).resolve().parent / "static" / "brand"
+_INLINE_LOGOS = {
+    "dt-logo": "logo-horizontal-fond-sombre.png",   # en-têtes bleus (#1d4ed8)
+    "dt-logo-clair": "logo-horizontal.png",          # cartes sur fond blanc
+}
+_LOGO_HEADER_IMG = (
+    '<img src="cid:dt-logo" alt="DataTracker" width="164" height="28" '
+    'style="display:block;height:28px;width:auto;border:0;">'
+)
+
+
+@lru_cache(maxsize=None)
+def _logo_bytes(filename: str) -> bytes:
+    return (_BRAND_DIR / filename).read_bytes()
+
+
+def _html_part(html_body: str):
+    """Partie HTML d'un email ; multipart/related avec les logos qu'elle référence."""
+    # Guillemet inclus : « cid:dt-logo » ne doit pas correspondre à « cid:dt-logo-clair »
+    used = [cid for cid in _INLINE_LOGOS if f'"cid:{cid}"' in html_body]
+    text_part = MIMEText(html_body, "html", "utf-8")
+    if not used:
+        return text_part
+    related = MIMEMultipart("related")
+    related.attach(text_part)
+    for cid in used:
+        filename = _INLINE_LOGOS[cid]
+        image = MIMEImage(_logo_bytes(filename), "png")
+        image.add_header("Content-ID", f"<{cid}>")
+        image.add_header("Content-Disposition", "inline", filename=filename)
+        related.attach(image)
+    return related
+
+
+def _brand_header(brand_title: str) -> str:
+    """En-tête des emails de partage : le logo, sauf titre personnalisé (affiché en texte)."""
+    if brand_title == "DataTracker":
+        return _LOGO_HEADER_IMG
+    return (
+        '<span style="color:#ffffff;font-size:20px;font-weight:700;letter-spacing:0.3px;">'
+        f"{html.escape(brand_title)}</span>"
+    )
 
 
 # ── Formatage des valeurs ──────────────────────────────────────────────────────
@@ -121,8 +172,7 @@ _HEADER = """\
             <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
               <tr>
                 <td>
-                  <span style="color:#ffffff;font-size:20px;font-weight:700;
-                               letter-spacing:0.3px;">DataTracker</span>
+                  <img src="cid:dt-logo" alt="DataTracker" width="164" height="28" style="display:block;height:28px;width:auto;border:0;">
                 </td>
                 <td align="right">
                   <span style="display:inline-block;background-color:#1e40af;
@@ -292,8 +342,7 @@ _SHARE_HTML = """\
             <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
               <tr>
                 <td>
-                  <span style="color:#ffffff;font-size:20px;font-weight:700;
-                               letter-spacing:0.3px;">DataTracker</span>
+                  <img src="cid:dt-logo" alt="DataTracker" width="164" height="28" style="display:block;height:28px;width:auto;border:0;">
                 </td>
                 <td align="right">
                   <span style="display:inline-block;background-color:#065f46;
@@ -444,8 +493,7 @@ _CONFIRM_HTML = """\
             <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
               <tr>
                 <td>
-                  <span style="color:#ffffff;font-size:20px;font-weight:700;
-                               letter-spacing:0.3px;">DataTracker</span>
+                  <img src="cid:dt-logo" alt="DataTracker" width="164" height="28" style="display:block;height:28px;width:auto;border:0;">
                 </td>
                 <td align="right">
                   <span style="display:inline-block;background-color:#1e40af;
@@ -612,7 +660,7 @@ def send_alert_email(
     msg["From"] = from_addr
     msg["To"] = ", ".join(to_addresses)
     msg.attach(MIMEText(text_body, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(_html_part(html_body))
 
     try:
         if settings.SMTP_USE_TLS:
@@ -696,8 +744,7 @@ _SHARE_ROW_HEADER = """\
             <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
               <tr>
                 <td>
-                  <span style="color:#ffffff;font-size:20px;font-weight:700;
-                               letter-spacing:0.3px;">{brand_title}</span>
+                  {brand_header}
                 </td>
                 <td align="right">
                   <span style="display:inline-block;background-color:#065f46;
@@ -900,6 +947,7 @@ def _build_row_share_message(
 
     html_body = (
         _SHARE_ROW_HEADER.format(
+            brand_header=_brand_header(brand_title),
             subject=html.escape(subject), max_width=600,
             brand_title=html.escape(brand_title),
             table_name=html.escape(table_name),
@@ -926,7 +974,7 @@ def _build_row_share_message(
     if reply_to:
         msg["Reply-To"] = reply_to
     msg.attach(MIMEText(text_body, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(_html_part(html_body))
     return _attach_files(msg, attachments)
 
 
@@ -1026,6 +1074,7 @@ def _build_bulk_rows_share_message(
 
     html_body = (
         _SHARE_ROW_HEADER.format(
+            brand_header=_brand_header(brand_title),
             subject=html.escape(subject), max_width=720,
             brand_title=html.escape(brand_title),
             table_name=html.escape(table_name),
@@ -1052,7 +1101,7 @@ def _build_bulk_rows_share_message(
     if reply_to:
         msg["Reply-To"] = reply_to
     msg.attach(MIMEText(text_body, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(_html_part(html_body))
     return msg
 
 
@@ -1175,7 +1224,7 @@ def send_share_notification_email(
     msg["From"] = from_addr
     msg["To"] = to_address
     msg.attach(MIMEText(text_body, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(_html_part(html_body))
 
     try:
         if settings.SMTP_USE_TLS:
@@ -1230,7 +1279,7 @@ def send_confirmation_email(
     msg["From"] = from_addr
     msg["To"] = to_address
     msg.attach(MIMEText(text_body, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(_html_part(html_body))
 
     try:
         if settings.SMTP_USE_TLS:
@@ -1256,6 +1305,7 @@ _RESET_HTML = """\
 <html lang="fr">
 <body style="font-family:sans-serif;background:#f3f4f6;padding:32px">
   <div style="max-width:520px;margin:auto;background:#fff;border-radius:12px;padding:32px;border:1px solid #e5e7eb">
+    <img src="cid:dt-logo-clair" alt="DataTracker" width="164" height="28" style="display:block;height:28px;width:auto;border:0;margin-bottom:20px;">
     <h2 style="color:#1e40af;margin-top:0">Réinitialisation de mot de passe</h2>
     <p>Bonjour <strong>{username}</strong>,</p>
     <p>Vous avez demandé la réinitialisation de votre mot de passe DataTracker.</p>
@@ -1304,7 +1354,7 @@ def send_password_reset_email(to_address: str, username: str, reset_url: str) ->
     msg["From"] = from_addr
     msg["To"] = to_address
     msg.attach(MIMEText(_RESET_TEXT.format(username=username, reset_url=reset_url), "plain", "utf-8"))
-    msg.attach(MIMEText(_RESET_HTML.format(username=html.escape(username), reset_url=reset_url), "html", "utf-8"))
+    msg.attach(_html_part(_RESET_HTML.format(username=html.escape(username), reset_url=reset_url)))
 
     try:
         if settings.SMTP_USE_TLS:

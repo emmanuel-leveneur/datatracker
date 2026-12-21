@@ -1,6 +1,10 @@
 """Tests : logos et icônes de l'application (app/static/brand/)."""
+import email
+from email import policy
+
 from fastapi.testclient import TestClient
 
+from app import email_utils
 from app.models import ColumnType
 from tests.helpers import make_table
 
@@ -59,3 +63,59 @@ def test_rgpd_report_shows_light_logo(admin_client: TestClient, db, admin_user):
     assert 'src="/static/brand/logo-horizontal.png?v=' in html
     assert 'rel="icon"' in html
 
+
+# ── Emails ─────────────────────────────────────────────────────────────────────
+
+def _share_eml(brand_title="DataTracker"):
+    raw = email_utils.build_row_share_eml(
+        ["dest@example.com"], "moi@example.com", "Moi", "Chantiers", 1, 7, "Bonjour",
+        columns=[], cells={}, brand_title=brand_title,
+    )
+    return email.message_from_bytes(raw, policy=policy.default)
+
+
+def _inline_images(msg):
+    return {
+        part["Content-ID"]: part for part in msg.walk()
+        if part.get_content_type() == "image/png" and part["Content-ID"]
+    }
+
+
+def test_share_eml_embeds_header_logo():
+    msg = _share_eml()
+    html = msg.get_body(("html",)).get_content()
+    assert 'src="cid:dt-logo"' in html
+    images = _inline_images(msg)
+    assert set(images) == {"<dt-logo>"}
+    logo = images["<dt-logo>"]
+    assert logo.get_content_disposition() == "inline"
+    assert logo.get_content() == (email_utils._BRAND_DIR / "logo-horizontal-fond-sombre.png").read_bytes()
+    # Le HTML et son image sont regroupés (multipart/related) dans l'alternative texte / HTML
+    assert any(p.get_content_type() == "multipart/related" for p in msg.walk())
+    assert msg.get_body(("plain",)) is not None
+
+
+def test_share_eml_custom_title_keeps_text_without_logo():
+    msg = _share_eml(brand_title="Mairie <Test>")
+    html = msg.get_body(("html",)).get_content()
+    assert "Mairie &lt;Test&gt;" in html
+    assert "cid:dt-logo" not in html
+    assert _inline_images(msg) == {}
+
+
+def test_html_part_without_logo_stays_plain_html():
+    part = email_utils._html_part("<p>Bonjour</p>")
+    assert part.get_content_type() == "text/html"
+
+
+def test_reset_email_uses_light_logo():
+    body = email_utils._RESET_HTML.format(username="alice", reset_url="https://x/reset")
+    part = email_utils._html_part(body)
+    assert part.get_content_type() == "multipart/related"
+    cids = [p["Content-ID"] for p in part.walk() if p.get_content_type() == "image/png"]
+    assert cids == ["<dt-logo-clair>"]
+
+
+def test_all_blue_header_templates_reference_the_logo():
+    for name in ("_HEADER", "_SHARE_HTML", "_CONFIRM_HTML"):
+        assert 'src="cid:dt-logo"' in getattr(email_utils, name), name
