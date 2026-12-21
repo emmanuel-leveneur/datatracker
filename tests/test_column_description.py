@@ -1,4 +1,7 @@
+import io
+
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from sqlalchemy import create_engine, text
 
 import app.database as database
@@ -166,4 +169,18 @@ def test_static_help_assets_are_served(admin_client: TestClient):
     assert admin_client.get("/static/css/column_help.css").status_code == 200
 
 
+def test_excel_export_adds_header_note(admin_client: TestClient, db, admin_user):
+    table, _ = _table_with_described_column(db, admin_user)
+    resp = admin_client.get(f"/tables/{table.id}/export/excel")
+    assert resp.status_code == 200
+    ws = load_workbook(io.BytesIO(resp.content)).active
+    assert ws["A1"].value == "Référence"
+    assert ws["A1"].comment.text == "Format : AAAA-NNN"
+    assert ws["B1"].comment is None
 
+
+def test_rgpd_report_shows_description(admin_client: TestClient, db, admin_user):
+    table, _ = _table_with_described_column(db, admin_user)
+    resp = admin_client.get(f"/tables/{table.id}/export/rgpd")
+    assert resp.status_code == 200
+    assert "Format : AAAA-NNN" in resp.text

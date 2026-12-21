@@ -148,7 +148,10 @@
         <tbody>
           {% for col in columns_with_pii %}
           <tr class="border-b border-gray-100 {% if col.is_pii %}bg-amber-50/40{% endif %}">
-            <td class="px-4 py-2.5 font-medium">{{ col.name }}</td>
+            <td class="px-4 py-2.5 font-medium">
+              {{ col.name }}
+              {% if col.description %}<p class="text-xs font-normal text-gray-500 mt-0.5">{{ col.description }}</p>{% endif %}
+            </td>
             <td class="px-4 py-2.5">
               <span class="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded font-mono">{{ col.type }}</span>
             </td>

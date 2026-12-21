@@ -5,6 +5,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.styles import Font, PatternFill, Alignment
 from app.database import get_db
 from app.dependencies import (
@@ -71,6 +72,11 @@ def export_excel(
         cell.font = header_font
         cell.fill = header_fill
         cell.alignment = header_align
+        if col.description:
+            # Note Excel : la description s'affiche au survol de l'en-tête
+            note = Comment(col.description, "DataTracker")
+            note.width, note.height = 300, 90
+            cell.comment = note
         ws.column_dimensions[cell.column_letter].width = max(15, len(col.name) + 4)
 
     # Data rows
@@ -120,6 +126,7 @@ def rgpd_report(
     columns_with_pii = [
         {
             "name": col.name,
+            "description": col.description or "",
             "type": col.col_type.value,
             "required": col.required,
             "is_pii": col.is_personal_data or _is_pii(col.name, col.col_type.value),
