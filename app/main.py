@@ -3,7 +3,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from app.database import create_tables
@@ -86,6 +86,21 @@ for _mod in _router_modules:
     if hasattr(_mod, "templates"):
         _mod.templates.env.filters["dt_reunion"] = _dt_reunion
         _mod.templates.env.globals.update(_TEMPLATE_GLOBALS)
+
+
+# Demandés à la racine par les navigateurs et iOS sans lire le HTML (sinon 404 dans les logs)
+_BRAND_DIR = _STATIC_DIR / "brand"
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse(_BRAND_DIR / "favicon.ico", media_type="image/x-icon")
+
+
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+@app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+def apple_touch_icon():
+    return FileResponse(_BRAND_DIR / "apple-touch-icon.png", media_type="image/png")
 
 
 @app.get("/")

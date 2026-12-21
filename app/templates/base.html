@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{% block title %}DataTracker{% endblock %}</title>
+  {% include "partials/favicons.html" %}
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/htmx.org@1.9.12"></script>
   <script>
@@ -104,7 +105,11 @@
     <div class="w-full px-4 sm:px-6 lg:px-8">
       <div class="flex items-center justify-between h-14">
         <div class="flex items-center gap-6">
-          <a href="/tables/" class="font-bold text-lg tracking-wide hover:text-blue-200">DataTracker</a>
+          <a href="/tables/" class="shrink-0 rounded hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">
+            {# Logo « fond sombre » : le carré de l'icône est du même bleu que la barre (#1D4ED8) #}
+            <img src="/static/brand/logo-horizontal-fond-sombre.png?v={{ static_version }}" alt="DataTracker"
+              width="164" height="28" class="h-7 w-auto">
+          </a>
           <a href="/tables/" class="text-sm hover:text-blue-200">Mes tables</a>
           <a href="/tables/create" class="text-sm hover:text-blue-200">Nouvelle table</a>
           {% if user.is_admin %}

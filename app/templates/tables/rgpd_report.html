@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Rapport RGPD — {{ table.name }}</title>
+  {% include "partials/favicons.html" %}
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @media print {
@@ -15,6 +16,9 @@
   </style>
 </head>
 <body class="bg-white text-gray-800 max-w-4xl mx-auto px-8 py-10">
+
+  <img src="/static/brand/logo-horizontal.png?v={{ static_version }}" alt="DataTracker"
+    width="188" height="32" class="h-8 w-auto mb-6">
 
   {# ── En-tête ───────────────────────────────────────────────────────── #}
   <div class="flex items-start justify-between mb-8 pb-6 border-b-2 border-indigo-600">
