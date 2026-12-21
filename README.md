@@ -117,7 +117,7 @@ Le schéma repose sur un modèle **EAV** (Entity–Attribute–Value) pour les d
 ```
 User
  ├── DataTable (created_by_id)
- │    ├── TableColumn (name, col_type, order, required, select_options,
+ │    ├── TableColumn (name, description, col_type, order, required, select_options,
  │    │                related_table_id, related_display_col_id, related_value_col_id)
  │    ├── TableRow (created_by_id, created_at, updated_at, deleted_at)
  │    │    ├── CellValue (column_id, value: Text)       ← données EAV
@@ -162,6 +162,22 @@ User
 - `related_value_col_id` : colonne dont la valeur est stockée dans la cellule (si `NULL` → stocke l'ID de ligne)
 
 Pour les grands volumes, l'autocomplete utilise HTMX (`/tables/{id}/rows/autocomplete?q=...`) pour charger les suggestions à la demande.
+
+### Description de colonne
+
+Texte d'aide facultatif (`TableColumn.description`), saisi via le lien « + Description » d'une ligne de colonne, à la création comme à la modification de la table. Texte brut sur une ligne, 250 caractères au maximum (`COLUMN_DESCRIPTION_MAX_LENGTH`) ; `clean_column_description()` retire les retours à la ligne et tronque côté serveur.
+
+Principe d'affichage : **visible là où l'on saisit, discrète là où l'on lit, absente ailleurs**. Une colonne sans description s'affiche exactement comme avant.
+
+| Endroit | Affichage |
+|---|---|
+| Formulaires de ligne (ajout, modification, fiche en modification — `partials/row_fields.html`) | Aide grise sous le libellé, 2 lignes au maximum, clic pour tout lire |
+| En-têtes du tableau, fiche détail en consultation | Icône ⓘ (`partials/col_help.html`) : bulle au survol, au focus clavier ou au toucher, Échap pour fermer ; le clic sur l'icône ne trie pas |
+| Export Excel | Note sur la cellule d'en-tête |
+| Rapport RGPD | Sous le nom de la colonne |
+| Filtres, vignettes, carte, calendrier, menu « Colonnes » | Rien |
+
+La bulle (`app/static/js/column_help.js`, `app/static/css/column_help.css`, chargés par `base.html`) est ajoutée à `<body>` : le texte des `<th>` lu par DataTables (exports, menu « Colonnes ») reste le nom de la colonne. Une description cachée par une permission de colonne l'est aussi, puisqu'elle passe par `get_visible_columns`. Les changements de description sont tracés dans le journal de la table. Les colonnes créées par import ou par webservice démarrent sans description.
 
 ### Modes de synchronisation (`SyncMode`)
 
@@ -423,7 +439,7 @@ Accessible à tout utilisateur ayant accès à la table. Filtrée sur `ActivityL
 
 ### Format du champ `details`
 
-- **Modification table** : diff ligne par ligne — `Nom : "Avant" → "Après"`
+- **Modification table** : diff ligne par ligne — `Nom : "Avant" → "Après"`, `Description "Col" : "avant" → "après"`
 - **Modification ligne** : diff par colonne — `"Col" : "avant" → "après"`
 - **Permissions** : diff par utilisateur — `Accès "alice" : "none" → "write"`
 - **Lignes (create/trash/restore/delete)** : `Ligne #42 avec Col1 -> Val1, Col2 -> Val2`
@@ -681,6 +697,8 @@ datatracker/
 ├── app/static/              # Fichiers statiques servis sous /static (?v= anti-cache)
 │   ├── js/map_overlays.js   # Couches « Zones protégées » de la carte (config OVERLAYS)
 │   ├── css/map_overlays.css
+│   ├── js/column_help.js    # Bulle ⓘ des descriptions de colonnes + champ repliable des formulaires
+│   ├── css/column_help.css
 │   └── geo/inpn/*.geojson   # Zones protégées INPN, produites par scripts/import_zones_protegees.py
 │
 ├── app/templates/
