@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session, subqueryload, aliased
 from app.activity import log_action
-from app.row_filters import filter_rows_query, get_tiles_column
+from app.row_filters import filter_rows_query, get_tiles_column, parse_col_filters
 from app.alerts import evaluate_alerts_for_row, get_alert_row_data
 from app.database import get_db
 from app.import_utils import (
@@ -115,7 +115,7 @@ def _rows_template_ctx(
     """Construit le contexte commun pour le rendu de partials/table_rows.html.
 
     q            : recherche globale sur toutes les colonnes visibles
-    col_filters  : dict {str(col_id): valeur} pour filtres par colonne
+    col_filters  : dict {str(col_id): [termes]} pour filtres par colonne
     sort_col     : id de la colonne triée (None = tri par défaut, création desc)
     sort_dir     : "asc" ou "desc"
     tile         : valeur exacte de la vignette sélectionnée (TILE_EMPTY = « (vide) »)
@@ -270,15 +270,6 @@ def _row_summary_label(row, columns: list, cells: dict) -> str:
     return f"#{row.id} — {' · '.join(parts)}" if parts else f"#{row.id}"
 
 
-def _parse_col_filters(params: dict) -> dict:
-    """Extrait les filtres par colonne d'un dict de paramètres (query ou form).
-
-    Les inputs de filtre sont nommés filter_<col_id> pour éviter toute collision
-    avec les champs de formulaire de saisie (col_<col_id>).
-    """
-    return {k[7:]: str(v) for k, v in params.items() if k.startswith("filter_") and v}
-
-
 _RELATION_SEARCH_LIMIT = 50
 
 
@@ -384,7 +375,7 @@ def get_rows(
         raise HTTPException(status_code=404)
     if not can_access_table(table, user, db):
         raise HTTPException(status_code=403)
-    col_filters = _parse_col_filters(dict(request.query_params))
+    col_filters = parse_col_filters(request.query_params.multi_items())
     sort_col_id = int(sort_col) if sort_col.strip().isdigit() else None
     return templates.TemplateResponse(
         request, "partials/table_rows_response.html",
@@ -493,7 +484,7 @@ async def create_row(
     if request.headers.get("HX-Request"):
         # Page 1 : la nouvelle ligne apparaît en tête (tri created_at desc) ; filtres préservés
         q = str(form.get("q", ""))
-        col_filters = _parse_col_filters(dict(form))
+        col_filters = parse_col_filters(form.multi_items())
         page_size = int(form.get("page_size", DEFAULT_PAGE_SIZE))
         return templates.TemplateResponse(
             request, "partials/table_rows_response.html",
@@ -630,7 +621,7 @@ async def bulk_update_rows(
 
     if request.headers.get("HX-Request"):
         q = str(form.get("q", ""))
-        col_filters = _parse_col_filters(dict(form))
+        col_filters = parse_col_filters(form.multi_items())
         page_size = int(form.get("page_size", DEFAULT_PAGE_SIZE))
         page = int(form.get("page", 1))
         resp = templates.TemplateResponse(
@@ -661,7 +652,7 @@ async def bulk_delete_rows(
 
     def _render(error: str | None = None):
         q = str(form.get("q", ""))
-        col_filters = _parse_col_filters(dict(form))
+        col_filters = parse_col_filters(form.multi_items())
         page_size = int(form.get("page_size", DEFAULT_PAGE_SIZE))
         page = int(form.get("page", 1))
         resp = templates.TemplateResponse(
@@ -842,7 +833,7 @@ async def update_row(
 
     if request.headers.get("HX-Request"):
         q = str(form.get("q", ""))
-        col_filters = _parse_col_filters(dict(form))
+        col_filters = parse_col_filters(form.multi_items())
         page_size = int(form.get("page_size", DEFAULT_PAGE_SIZE))
         page = int(form.get("page", 1))
         resp = templates.TemplateResponse(
@@ -886,7 +877,7 @@ async def trash_row(
     if request.headers.get("HX-Request"):
         form = await request.form()
         q = str(form.get("q", ""))
-        col_filters = _parse_col_filters(dict(form))
+        col_filters = parse_col_filters(form.multi_items())
         page_size = int(form.get("page_size", DEFAULT_PAGE_SIZE))
         return templates.TemplateResponse(
             request, "partials/table_rows_response.html",

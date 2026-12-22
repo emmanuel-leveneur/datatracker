@@ -1,0 +1,27 @@
+{#
+  Filtre par colonne à badges (liste, carte, calendrier) : voir static/js/col_filters.js.
+  - texte : la saisie filtre en direct (« contient »), Entrée la fige en badge ;
+  - liste / booléen (filter_choices non vide) : choix dans un menu, valeur exacte.
+  Chaque badge porte un champ caché filter_<id> ; plusieurs termes d'une colonne = OU.
+  list_view : champ de la ligne de filtres du tableau (id filter-<id> + requête htmx).
+#}
+{% macro col_filter(col, values=[], list_view=false, table_id=none, placeholder='…') %}
+{% set choices = filter_choices(col) %}
+{% set labels = {} %}{% for c in choices %}{% set _ = labels.update({c.value: c.label}) %}{% endfor %}
+<div class="colf{% if list_view %} colf-list{% endif %}" data-col-id="{{ col.id }}" data-col-name="{{ col.name }}"
+     data-kind="{{ 'choice' if choices else 'text' }}"{% if choices %} data-choices='{{ choices | tojson }}'{% endif %}
+     onclick="event.stopPropagation()">
+  <div class="colf-box">
+    {% for v in values %}{% set label = labels.get(v, v) %}
+    <span class="colf-badge" data-value="{{ v }}"><span class="colf-badge-label" title="{{ label }}">{{ label }}</span><button type="button" class="colf-remove" tabindex="-1" aria-label="Retirer « {{ label }} »">×</button><input type="hidden" name="filter_{{ col.id }}" value="{{ v }}"></span>
+    {% endfor %}
+    <input type="text" class="colf-input" autocomplete="off" placeholder="{{ placeholder }}"
+      {% if not choices %}name="filter_{{ col.id }}" enterkeyhint="done" title="Entrée : ajouter le terme ; plusieurs termes = l'un ou l'autre"{% else %}role="combobox" aria-expanded="false" aria-autocomplete="list" title="Choisir une ou plusieurs valeurs"{% endif %}
+      {% if list_view %}id="filter-{{ col.id }}"
+      hx-get="/tables/{{ table_id }}/rows"
+      hx-target="#table-body"
+      hx-trigger="{% if not choices %}input changed delay:350ms, {% endif %}colf-change"
+      hx-include="#filters-zone, #global-search"{% endif %}>
+  </div>
+</div>
+{% endmacro %}

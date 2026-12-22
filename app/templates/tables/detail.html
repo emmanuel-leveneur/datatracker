@@ -2,6 +2,7 @@
 {% block title %}{{ table.name }} — DataTracker{% endblock %}
 
 {% block head %}
+<link rel="stylesheet" href="/static/css/col_filters.css?v={{ static_version }}" />
 <style>
   #comment-panel { transform: translateX(100%); transition: transform .28s cubic-bezier(.4,0,.2,1); }
   #comment-panel.open { transform: translateX(0); }
@@ -55,6 +56,7 @@
 {% endblock %}
 
 {% block content %}
+{% from "partials/col_filter.html" import col_filter %}
 
 {# ── Modal historique ligne ────────────────────────────────────────────────── #}
 <div id="history-backdrop" class="fixed inset-0 bg-black/40 z-50 hidden" onclick="closeHistoryModal()"></div>
@@ -530,11 +532,10 @@
     <div id="map-filter-chips" class="hidden flex flex-wrap gap-1.5 px-3 pb-2"></div>
     <div id="map-filter-panel" class="hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 px-3 pb-3 pt-2 border-t border-gray-100">
       {% for col in columns %}{% if col.col_type.value not in ('latitude', 'longitude') %}
-      <label class="flex flex-col gap-0.5">
+      <div class="flex flex-col gap-0.5">
         <span class="text-xs text-gray-400 whitespace-nowrap">{{ col.name }}</span>
-        <input type="search" name="filter_{{ col.id }}" placeholder="…" autocomplete="off"
-          class="w-full border border-gray-300 rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400" />
-      </label>
+        {{ col_filter(col) }}
+      </div>
       {% endif %}{% endfor %}
     </div>
   </div>
@@ -621,11 +622,10 @@
     </div>
     <div id="calendar-filter-panel" class="hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 px-3 pb-3 pt-2 border-t border-gray-100">
       {% for col in columns %}
-      <label class="flex flex-col gap-0.5">
+      <div class="flex flex-col gap-0.5">
         <span class="text-xs text-gray-400 whitespace-nowrap">{{ col.name }}</span>
-        <input type="search" name="filter_{{ col.id }}" placeholder="…" autocomplete="off"
-          class="w-full border border-gray-300 rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400" />
-      </label>
+        {{ col_filter(col) }}
+      </div>
       {% endfor %}
     </div>
   </div>
@@ -724,21 +724,8 @@
             {% if can_write %}<th class="w-8 px-2 py-1.5"></th>{% endif %}<!-- colonne sélection -->
             <th class="w-8 px-2 py-1.5"></th><!-- colonne alerte -->
             {% for col in columns %}
-            <th class="px-2 py-1.5">
-              <input
-                id="filter-{{ col.id }}"
-                type="search"
-                name="filter_{{ col.id }}"
-                value="{{ (col_filters | default({})).get(col.id | string, '') }}"
-                placeholder="{{ col.name }}…"
-                autocomplete="off"
-                onclick="event.stopPropagation()"
-                hx-get="/tables/{{ table.id }}/rows"
-                hx-target="#table-body"
-                hx-trigger="input changed delay:350ms, search"
-                hx-include="#filters-zone, #global-search"
-                class="w-full border border-gray-200 rounded px-2 py-1 text-xs text-gray-600 placeholder-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-400 font-normal"
-              />
+            <th class="px-2 py-1.5 align-top">
+              {{ col_filter(col, (col_filters | default({})).get(col.id | string, []), list_view=true, table_id=table.id, placeholder=col.name ~ '…') }}
             </th>
             {% endfor %}
             <th class="col-sticky-right px-2 py-1.5 bg-white"></th>{# colonne actions #}
@@ -838,6 +825,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="/static/js/col_filters.js?v={{ static_version }}"></script>
 <script>
 // ── Autocomplete relation ──────────────────────────────────────────────────
 function selectRelation(li) {
@@ -882,9 +870,7 @@ document.body.addEventListener('htmx:afterSwap', function(e) {
 function clearAllFilters(tableId) {
   var gs = document.getElementById('global-search');
   if (gs) gs.value = '';
-  document.querySelectorAll('#main-table thead input[type="search"]').forEach(function(inp) {
-    inp.value = '';
-  });
+  DTColFilters.clearAll(document.getElementById('filters-zone'));
   if (window.clearTileSelection) window.clearTileSelection();
   var ps = document.querySelector('#filters-zone [name="page_size"]');
   var psVal = ps ? ps.value : '25';
@@ -926,11 +912,7 @@ function clearAllFilters(tableId) {
     var mode = currentMode();
     var container = document.getElementById(
       mode === 'map' ? 'map-filter-bar' : (mode === 'calendar' ? 'calendar-filter-bar' : 'filters-zone'));
-    if (container) {
-      container.querySelectorAll('[name^="filter_"]').forEach(function (el) {
-        if (el.value) params.set(el.name, el.value);
-      });
-    }
+    DTColFilters.appendParams(container, params);
     return params;
   }
 
@@ -938,8 +920,9 @@ function clearAllFilters(tableId) {
     var zone = document.getElementById('filters-zone');
     if (!zone || !document.getElementById('table-body')) return;
     var params = new URLSearchParams();
+    // append : un filtre de colonne peut avoir plusieurs termes (même nom)
     zone.querySelectorAll('input[name], select[name]').forEach(function (el) {
-      if (el.value) params.set(el.name, el.value);
+      if (el.value) params.append(el.name, el.value);
     });
     var qEl = document.getElementById('global-search');
     if (qEl && qEl.value) params.set('q', qEl.value);
@@ -1190,10 +1173,12 @@ function clearAllFilters(tableId) {
     if (e.detail.target && e.detail.target.id === 'table-body') refresh();
   });
   // Carte / calendrier : à la saisie dans leurs filtres ou la recherche globale
-  document.addEventListener('input', function (e) {
+  function onViewFilterChange(e) {
     var t = e.target;
-    if (currentMode() !== 'list' && t && (t.id === 'global-search' || (t.name && t.name.indexOf('filter_') === 0))) refresh();
-  });
+    if (currentMode() !== 'list' && t && (t.id === 'global-search' || (t.closest && t.closest('.colf')))) refresh();
+  }
+  document.addEventListener('input', onViewFilterChange);
+  document.addEventListener('colf-change', onViewFilterChange);
 
   {% if tiles_col %}document.addEventListener('DOMContentLoaded', function () { refresh(true); });{% endif %}
 })();
@@ -2126,12 +2111,7 @@ document.addEventListener('click', function(e) {
     var isMap = mapView && !mapView.classList.contains('hidden');
     var isCal = calView && !calView.classList.contains('hidden');
     var containerId = isMap ? 'map-filter-bar' : (isCal ? 'calendar-filter-bar' : 'filters-zone');
-    var container = document.getElementById(containerId);
-    if (container) {
-      container.querySelectorAll('[name^="filter_"]').forEach(function(el) {
-        if (el.value) params.set(el.name, el.value);
-      });
-    }
+    DTColFilters.appendParams(document.getElementById(containerId), params);
     var tileEl = document.getElementById('tile-input');
     if (tileEl && tileEl.value) params.set('tile', tileEl.value);
     return params;
@@ -2148,10 +2128,7 @@ document.addEventListener('click', function(e) {
     var from = document.getElementById(fromId);
     var to   = document.getElementById(toId);
     if (!from || !to) return;
-    from.querySelectorAll('[name^="filter_"]').forEach(function(el) {
-      var target = to.querySelector('[name="' + el.name + '"]');
-      if (target) target.value = el.value;
-    });
+    DTColFilters.setState(to, DTColFilters.getState(from));
   }
 
   // ── Panneau de filtres repliable + indicateur de filtres actifs ──────────
@@ -2170,13 +2147,7 @@ document.addEventListener('click', function(e) {
     var badge = document.getElementById(badgeId);
     var chipsRow = document.getElementById(chipsId);
     if (!bar) return;
-    var active = [];
-    bar.querySelectorAll('[name^="filter_"]').forEach(function(input) {
-      if (!input.value) return;
-      var label = input.closest('label');
-      var name = label ? label.querySelector('span').textContent : input.name;
-      active.push({ input: input, name: name, value: input.value });
-    });
+    var active = DTColFilters.chips(bar);
     if (badge) {
       badge.textContent = String(active.length);
       badge.classList.toggle('hidden', active.length === 0);
@@ -2188,16 +2159,13 @@ document.addEventListener('click', function(e) {
         var chip = document.createElement('span');
         chip.className = 'inline-flex items-center gap-1 bg-blue-50 text-blue-700 text-xs px-2 py-0.5 rounded-full border border-blue-200';
         var text = document.createElement('span');
-        text.textContent = f.name + ' : ' + f.value;
+        text.textContent = f.name + ' : ' + f.label;
         var removeBtn = document.createElement('button');
         removeBtn.type = 'button';
         removeBtn.setAttribute('aria-label', 'Retirer le filtre ' + f.name);
         removeBtn.className = 'hover:text-blue-900 font-semibold leading-none';
         removeBtn.textContent = '×';
-        removeBtn.addEventListener('click', function() {
-          f.input.value = '';
-          f.input.dispatchEvent(new Event('input', { bubbles: true }));
-        });
+        removeBtn.addEventListener('click', function() { f.remove(); });
         chip.appendChild(text);
         chip.appendChild(removeBtn);
         chipsRow.appendChild(chip);
@@ -2277,7 +2245,7 @@ document.addEventListener('click', function(e) {
   // ── Effacer filtres carte + recherche globale ─────────────────────────────
   window.clearMapFilters = function() {
     var bar = document.getElementById('map-filter-bar');
-    if (bar) bar.querySelectorAll('[name^="filter_"]').forEach(function(el) { el.value = ''; });
+    DTColFilters.clearAll(bar);
     var qEl = document.getElementById('global-search');
     if (qEl) qEl.value = '';
     if (window.clearTileSelection) window.clearTileSelection();
@@ -2323,12 +2291,15 @@ document.addEventListener('click', function(e) {
       // Inputs de la barre de filtres carte → rechargement live
       var bar = document.getElementById('map-filter-bar');
       if (bar) {
-        bar.addEventListener('input', function(e) {
-          if (e.target.name && e.target.name.startsWith('filter_')) {
+        var onFilterChange = function(e) {
+          // Saisie de texte (filtre en direct) ou ajout / retrait d'un badge
+          if (e.type === 'colf-change' || (e.target.name && e.target.name.startsWith('filter_'))) {
             updateFilterIndicator('map-filter-bar', 'map-filter-badge', 'map-filter-chips');
             scheduleReload();
           }
-        });
+        };
+        bar.addEventListener('input', onFilterChange);
+        bar.addEventListener('colf-change', onFilterChange);
       }
       // Recherche globale → rechargement live quand on est en mode carte
       var qEl = document.getElementById('global-search');
@@ -2744,12 +2715,15 @@ document.addEventListener('click', function(e) {
 
       var bar = document.getElementById('calendar-filter-bar');
       if (bar) {
-        bar.addEventListener('input', function(e) {
-          if (e.target.name && e.target.name.startsWith('filter_')) {
+        var onFilterChange = function(e) {
+          // Saisie de texte (filtre en direct) ou ajout / retrait d'un badge
+          if (e.type === 'colf-change' || (e.target.name && e.target.name.startsWith('filter_'))) {
             updateFilterIndicator('calendar-filter-bar', 'calendar-filter-badge', 'calendar-filter-chips');
             scheduleCalendarReload();
           }
-        });
+        };
+        bar.addEventListener('input', onFilterChange);
+        bar.addEventListener('colf-change', onFilterChange);
       }
       var qEl = document.getElementById('global-search');
       if (qEl) {
@@ -2806,7 +2780,7 @@ document.addEventListener('click', function(e) {
 
   window.clearCalendarFilters = function() {
     var bar = document.getElementById('calendar-filter-bar');
-    if (bar) bar.querySelectorAll('[name^="filter_"]').forEach(function(el) { el.value = ''; });
+    DTColFilters.clearAll(bar);
     var qEl = document.getElementById('global-search');
     if (qEl) qEl.value = '';
     if (window.clearTileSelection) window.clearTileSelection();

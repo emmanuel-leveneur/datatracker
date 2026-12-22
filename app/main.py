@@ -38,6 +38,7 @@ def _dt_reunion(dt: datetime | None, fmt: str = "%d/%m/%Y %H:%M") -> str:
 
 
 from app.config import settings as _settings
+from app.row_filters import filter_choices
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
@@ -54,6 +55,8 @@ _TEMPLATE_GLOBALS = {
     "org_name": _settings.ORG_NAME,
     "dpo_email": _settings.DPO_EMAIL,
     "static_version": _static_version(),
+    # Choix du filtre par colonne (liste, booléen) : partials/col_filter.html
+    "filter_choices": filter_choices,
 }
 
 templates = Jinja2Templates(directory="app/templates")

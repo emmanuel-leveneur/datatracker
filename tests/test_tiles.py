@@ -240,7 +240,7 @@ def test_rows_tile_combined_with_column_filter(admin_client, db, admin_user):
     _set_tiles(admin_client, table, c["Ville"])
 
     resp = admin_client.get(f"/tables/{table.id}/rows", params={
-        "tile": "Paris", f"filter_{c['Statut'].id}": "faire",
+        "tile": "Paris", f"filter_{c['Statut'].id}": "À faire",
     })
 
     assert "Bob" in resp.text and "Alice" not in resp.text

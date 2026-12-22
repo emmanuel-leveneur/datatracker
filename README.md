@@ -637,6 +637,16 @@ Le script interroge le WFS INPN/OFB (`http://ws.carmencarto.fr/WMS/119/reu_inpn`
 - Colvis configuré avec callback `columnText` pour lire les titres depuis la première ligne du `<thead>` (contournement thead multi-lignes)
 - Filtres par colonne désactivés pour la colonne Actions (non exportable — classe `dt-no-export`)
 
+### Filtres par colonne à badges
+
+Même composant dans la liste, la carte et le calendrier : macro `col_filter` (`partials/col_filter.html`), `static/js/col_filters.js`, `static/css/col_filters.css`.
+
+- **Texte** (et tous les types sauf liste et booléen) : la saisie filtre en direct (« contient ») ; Entrée fige le terme en badge ; Retour arrière dans un champ vide retire le dernier badge.
+- **Liste** : menu des options de la colonne, plus « (vide) » ; correspondance exacte. **Booléen** : Oui / Non (Non comprend les cellules vides, comme à l'affichage).
+- Plusieurs termes d'une même colonne se cumulent en **OU** ; les colonnes entre elles en **ET**.
+- Chaque badge porte un champ caché `filter_<id>` : le paramètre est répété dans l'URL. Côté serveur, toujours lire les filtres avec `parse_col_filters(...multi_items())` (`app/row_filters.py`), jamais avec `dict(...)` qui ne garde qu'une valeur.
+- Après un ajout ou un retrait de badge, l'événement `colf-change` remonte depuis le champ visible : la liste le reçoit par `hx-trigger`, la carte et le calendrier l'écoutent sur leur barre. API `window.DTColFilters` : `getState` / `setState` (recopie de la liste vers la carte ou le calendrier), `clearAll`, `chips`, `appendParams`.
+
 ### Logos et icônes
 
 Fichiers dans `app/static/brand/`, extraits de la charte graphique (seuls ceux utilisés) :

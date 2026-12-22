@@ -1,0 +1,49 @@
+/* Filtres par colonne à badges : partials/col_filter.html, js/col_filters.js.
+   CSS simple plutôt que Tailwind : les badges sont aussi créés en JS. */
+.colf { width: 100%; font-weight: 400; text-transform: none; letter-spacing: normal; }
+.colf-box {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px;
+  width: 100%; min-width: 7rem; min-height: 26px;
+  padding: 2px 4px; background: #fff; cursor: text;
+  border: 1px solid #d1d5db; border-radius: .25rem;
+}
+/* Ligne de filtres du tableau : au-delà de 16rem, les badges passent à la ligne
+   au lieu d'élargir la colonne */
+.colf-list .colf-box { max-width: 16rem; border-color: #e5e7eb; }
+.colf-box:focus-within { outline: none; box-shadow: 0 0 0 1px #60a5fa; border-color: #60a5fa; }
+.colf-input {
+  flex: 1 1 3rem; min-width: 3rem; border: 0; outline: none; background: transparent;
+  padding: 1px 2px; font-size: .75rem; line-height: 1rem; color: #4b5563;
+}
+.colf-input::placeholder { color: #d1d5db; }
+.colf[data-kind="choice"] .colf-input { cursor: pointer; }
+.colf-badge {
+  display: inline-flex; align-items: center; gap: 2px; max-width: 100%;
+  padding: 0 2px 0 6px; border-radius: 9999px;
+  background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;
+  font-size: 11px; line-height: 16px; white-space: nowrap;
+}
+.colf-badge-label { overflow: hidden; text-overflow: ellipsis; max-width: 8rem; }
+.colf-remove {
+  border: 0; background: transparent; color: inherit; cursor: pointer;
+  font-weight: 600; line-height: 1; padding: 0 3px; border-radius: 9999px;
+}
+.colf-remove:hover { background: #dbeafe; color: #1e3a8a; }
+
+/* Menu des choix (liste, booléen) : en position fixe, le tableau étant en overflow caché */
+.colf-menu {
+  position: fixed; z-index: 1100; max-height: 16rem; overflow-y: auto;
+  background: #fff; border: 1px solid #e5e7eb; border-radius: .5rem;
+  box-shadow: 0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1);
+  padding: 4px 0; font-size: .75rem; color: #374151;
+}
+.colf-menu[hidden] { display: none; }
+.colf-option { padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+.colf-option.is-active, .colf-option:hover { background: #eff6ff; color: #1d4ed8; }
+.colf-option-empty { padding: 4px 10px; color: #9ca3af; font-style: italic; }
+
+/* Chevron des filtres à choix : indique qu'un menu s'ouvre */
+.colf[data-kind="choice"] .colf-box {
+  padding-right: 18px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 4px center;
+}

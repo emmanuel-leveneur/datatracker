@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from app.models import CellValue, ColumnType, TableRow
-from app.row_filters import filter_rows_query
+from app.row_filters import FILTER_EMPTY, filter_choices, filter_rows_query, parse_col_filters
 from tests.helpers import make_table
 
 
@@ -86,3 +86,86 @@ def test_text_filter_still_contains_case_insensitive(db, admin_user):
     paris2 = _add_row(db, table, admin_user, {ville: "Paris 2"}).id
     _add_row(db, table, admin_user, {ville: "Lyon"})
     assert _filtered_ids(db, table, {str(ville.id): "paris"}) == {paris, paris2}
+
+
+# ── Plusieurs termes par colonne (badges) ──────────────────────────────────────
+
+def _villes(db, owner):
+    table, (ville, statut, actif) = make_table(db, owner, name="Sites", columns=[
+        ("Ville", ColumnType.TEXT), ("Statut", ColumnType.SELECT), ("Actif", ColumnType.BOOLEAN),
+    ])
+    statut.select_options = "Ouvert, Fermé,En travaux"
+    db.commit()
+    ids = {
+        "paris": _add_row(db, table, owner, {ville: "Paris", statut: "Ouvert", actif: "true"}).id,
+        "lyon": _add_row(db, table, owner, {ville: "Lyon", statut: "Fermé", actif: "false"}).id,
+        "nice": _add_row(db, table, owner, {ville: "Nice", statut: "Ouvert ", actif: "1"}).id,
+        "brest": _add_row(db, table, owner, {ville: "Brest"}).id,   # statut et actif vides
+    }
+    return table, ville, statut, actif, ids
+
+
+def test_parse_col_filters_keeps_every_term():
+    items = [("filter_3", "Paris"), ("filter_3", "Lyon"), ("filter_3", "Paris"), ("filter_4", " "),
+             ("q", "x"), ("col_3", "y"), ("filter_5", "Oui")]
+    assert parse_col_filters(items) == {"3": ["Paris", "Lyon"], "5": ["Oui"]}
+
+
+def test_text_terms_of_one_column_are_or(db, admin_user):
+    table, ville, _, _, ids = _villes(db, admin_user)
+    assert _filtered_ids(db, table, {str(ville.id): ["par", "LYO"]}) == {ids["paris"], ids["lyon"]}
+
+
+def test_columns_are_combined_with_and(db, admin_user):
+    table, ville, statut, _, ids = _villes(db, admin_user)
+    filters = {str(ville.id): ["Paris", "Lyon"], str(statut.id): ["Fermé"]}
+    assert _filtered_ids(db, table, filters) == {ids["lyon"]}
+
+
+def test_select_filter_is_exact(db, admin_user):
+    table, _, statut, _, ids = _villes(db, admin_user)
+    # « Ouvert » ne correspond ni à « Ouvert  » (espace) ni à un « contient »
+    assert _filtered_ids(db, table, {str(statut.id): ["Ouvert"]}) == {ids["paris"]}
+    assert _filtered_ids(db, table, {str(statut.id): ["Ouv"]}) == set()
+    assert _filtered_ids(db, table, {str(statut.id): ["Ouvert", "Fermé"]}) == {ids["paris"], ids["lyon"]}
+
+
+def test_select_filter_empty_choice(db, admin_user):
+    table, _, statut, _, ids = _villes(db, admin_user)
+    assert _filtered_ids(db, table, {str(statut.id): [FILTER_EMPTY]}) == {ids["brest"]}
+    assert _filtered_ids(db, table, {str(statut.id): [FILTER_EMPTY, "Fermé"]}) == {ids["brest"], ids["lyon"]}
+
+
+def test_boolean_filter_yes_no(db, admin_user):
+    table, _, _, actif, ids = _villes(db, admin_user)
+    assert _filtered_ids(db, table, {str(actif.id): ["true"]}) == {ids["paris"], ids["nice"]}
+    # Non : tout ce qui n'est pas Oui, cellules vides comprises (comme à l'affichage)
+    assert _filtered_ids(db, table, {str(actif.id): ["false"]}) == {ids["lyon"], ids["brest"]}
+    assert _filtered_ids(db, table, {str(actif.id): ["true", "false"]}) == set(ids.values())
+
+
+def test_filter_choices(db, admin_user):
+    _, ville, statut, actif, _ = _villes(db, admin_user)
+    assert filter_choices(ville) == []
+    assert [c["value"] for c in filter_choices(statut)] == ["Ouvert", "Fermé", "En travaux", FILTER_EMPTY]
+    assert [c["label"] for c in filter_choices(actif)] == ["Oui", "Non"]
+
+
+def test_rows_endpoint_accepts_repeated_filters(admin_client, db, admin_user):
+    table, ville, _, _, _ = _villes(db, admin_user)
+    html = admin_client.get(
+        f"/tables/{table.id}/rows", params=[(f"filter_{ville.id}", "Paris"), (f"filter_{ville.id}", "Nice")]
+    ).text
+    assert "Paris" in html and "Nice" in html
+    assert "Lyon" not in html and "Brest" not in html
+
+
+def test_detail_page_renders_badges_and_choices(admin_client, db, admin_user):
+    table, ville, statut, actif, _ = _villes(db, admin_user)
+    html = admin_client.get(
+        f"/tables/{table.id}", params=[(f"filter_{ville.id}", "Paris"), (f"filter_{actif.id}", "true")]
+    ).text
+    assert f'<input type="hidden" name="filter_{ville.id}" value="Paris">' in html
+    # Badge du booléen affiché avec son libellé
+    assert 'data-value="true"><span class="colf-badge-label" title="Oui">Oui</span>' in html
+    assert f'data-col-id="{statut.id}"' in html and '"value": "En travaux"' in html

@@ -9,7 +9,7 @@ from app.activity import log_action
 from app.database import get_db
 from app.dependencies import can_access_table, get_current_user, get_table_or_404, is_table_owner
 from app.import_utils import infer_column_type, normalize_value, MAX_ROWS
-from app.row_filters import TILE_EMPTY, EMPTY_VALUES, filter_rows_query, get_tiles_column
+from app.row_filters import TILE_EMPTY, EMPTY_VALUES, filter_rows_query, get_tiles_column, parse_col_filters
 from app.models import (
     ActivityLog, Alert, AlertNotification, CalendarBlock, CellValue, ColumnType, DataTable, SyncAuthType,
     TableColumn, TableFavorite, TableOwner, TablePermission, TableRow, TableSync, User, UserTablePref,
@@ -385,7 +385,7 @@ def table_detail(
     visible_col_ids = {c.id for c in visible_cols}
 
     # Filtres par colonne depuis les query params (?col_123=val)
-    col_filters = {k[7:]: v for k, v in request.query_params.items() if k.startswith("filter_") and v}
+    col_filters = parse_col_filters(request.query_params.multi_items())
 
     tiles_col = get_tiles_column(db, table, user, visible_cols)
     base = filter_rows_query(db, table, visible_col_ids, q, col_filters, tiles_col, tile)
@@ -506,7 +506,7 @@ def table_geojson(
     visible_col_ids = {c.id for c in visible_cols}
     other_cols = [c for c in visible_cols if c.col_type not in (ColumnType.LATITUDE, ColumnType.LONGITUDE)]
 
-    col_filters = {k[7:]: v for k, v in request.query_params.items() if k.startswith("filter_") and v}
+    col_filters = parse_col_filters(request.query_params.multi_items())
 
     tiles_col = get_tiles_column(db, table, user, visible_cols)
     base = filter_rows_query(db, table, visible_col_ids, q, col_filters, tiles_col, tile)
@@ -599,7 +599,7 @@ def table_events(
         return []
 
     other_cols = [c for c in visible_cols if c.id != date_col]
-    col_filters = {k[7:]: v for k, v in request.query_params.items() if k.startswith("filter_") and v}
+    col_filters = parse_col_filters(request.query_params.multi_items())
 
     tiles_col = get_tiles_column(db, table, user, visible_cols)
     base = filter_rows_query(db, table, visible_col_ids, q, col_filters, tiles_col, tile)
@@ -857,7 +857,7 @@ def table_tiles(
         return {"column": None, "total": 0, "items": [], "more": 0}
 
     visible_col_ids = {c.id for c in visible_cols}
-    col_filters = {k[7:]: v for k, v in request.query_params.items() if k.startswith("filter_") and v}
+    col_filters = parse_col_filters(request.query_params.multi_items())
     base = filter_rows_query(db, table, visible_col_ids, q, col_filters)
     total = base.count()
 
