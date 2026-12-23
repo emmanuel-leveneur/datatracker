@@ -1,4 +1,5 @@
 """Tests : vignettes (filtre rapide par valeur exacte d'une colonne, réglage personnel)."""
+import re
 from datetime import datetime
 
 from app.models import (
@@ -263,7 +264,9 @@ def test_table_detail_applies_tile_and_renders_bar(admin_client, db, admin_user)
     assert "1 ligne(s)" in resp.text
     assert 'id="tiles-bar"' in resp.text
     assert 'id="tile-input" name="tile" value="Lyon"' in resp.text
-    assert "Effacer les filtres" in resp.text
+    # Bouton « Réinitialiser » de la ligne de filtres : actif avec une vignette
+    button = resp.text.split('id="reset-filters-btn"', 1)[1].split(">", 1)[0]
+    assert not re.search(r"\sdisabled\s", button)   # attribut, pas les classes disabled:…
 
 
 def test_row_action_keeps_tile_filter(admin_client, db, admin_user):
