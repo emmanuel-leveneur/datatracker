@@ -728,7 +728,14 @@
               {{ col_filter(col, (col_filters | default({})).get(col.id | string, []), list_view=true, table_id=table.id, placeholder=col.name ~ '…') }}
             </th>
             {% endfor %}
-            <th class="col-sticky-right px-2 py-1.5 bg-white"></th>{# colonne actions #}
+            <th class="col-sticky-right px-2 py-1.5 bg-white text-right">{# colonne actions #}
+              <button type="button" id="reset-filters-btn" onclick="clearAllFilters('{{ table.id }}')"
+                title="Réinitialiser tous les filtres (colonnes, recherche, vignette)"
+                {% if not (q or col_filters or tile) %}disabled{% endif %}
+                class="inline-flex items-center gap-1 px-2 py-1 text-xs font-normal normal-case tracking-normal text-gray-500 hover:text-red-600 border border-gray-200 rounded hover:bg-red-50 hover:border-red-200 transition whitespace-nowrap disabled:opacity-40 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-gray-500 disabled:hover:border-gray-200">
+                <i data-lucide="funnel-x" class="w-3.5 h-3.5"></i> Réinitialiser
+              </button>
+            </th>
           </tr>
         </thead>
         <tbody id="table-body" class="divide-y divide-gray-100 bg-white">
@@ -879,6 +886,21 @@ function clearAllFilters(tableId) {
     swap: 'innerHTML'
   });
 }
+
+// Bouton « Réinitialiser » de la ligne de filtres : actif dès qu'un filtre est posé
+// (badge ou saisie de colonne, recherche globale, vignette)
+function updateResetFiltersButton() {
+  var btn = document.getElementById('reset-filters-btn');
+  var zone = document.getElementById('filters-zone');
+  if (!btn || !zone) return;
+  var active = Array.prototype.some.call(zone.querySelectorAll('[name^="filter_"], #tile-input'),
+    function (el) { return el.value && el.value.trim(); });
+  var gs = document.getElementById('global-search');
+  btn.disabled = !(active || (gs && gs.value.trim()));
+}
+document.addEventListener('input', updateResetFiltersButton);
+document.addEventListener('colf-change', updateResetFiltersButton);
+document.body.addEventListener('htmx:afterSwap', updateResetFiltersButton);
 
 // ── Vignettes : filtre rapide par valeur exacte (liste, carte, calendrier) ──
 // La colonne est un réglage personnel (en base). La vignette sélectionnée vit dans
